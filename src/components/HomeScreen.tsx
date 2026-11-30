@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   Link2,
   Lock,
   Moon,
@@ -31,6 +32,7 @@ interface HomeScreenProps {
   onEnterManage: () => void;
   onUnlockSuccess: () => void;
   onLockManage: () => void;
+  onOpenChangePasscode?: () => void;
   syncNotice?: { type: 'success' | 'error'; text: string } | null;
   onDismissSyncNotice?: () => void;
   onImportSyncInput?: (
@@ -50,6 +52,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onEnterManage,
   onUnlockSuccess,
   onLockManage,
+  onOpenChangePasscode,
   syncNotice,
   onDismissSyncNotice,
   onImportSyncInput,
@@ -325,30 +328,54 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <span>เข้าสู่ระบบจัดการหอพัก</span>
                     <ArrowRight className="h-4 w-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={onLockManage}
-                    className="w-full text-center text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 py-1.5"
-                  >
-                    ล็อกโหมดจัดการ (ล้างการจำรหัสบนเครื่องนี้)
-                  </button>
+                  <div className="flex items-center justify-center gap-3 pt-0.5">
+                    {onOpenChangePasscode && (
+                      <button
+                        type="button"
+                        onClick={onOpenChangePasscode}
+                        className="inline-flex items-center gap-1 text-xs text-teal-700 dark:text-teal-400 hover:underline py-1"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>เปลี่ยนรหัสผ่าน</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onLockManage}
+                      className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 py-1"
+                    >
+                      ล็อกโหมดจัดการ
+                    </button>
+                  </div>
                 </div>
               ) : (
-                <button
-                  type="submit"
-                  form="manage-unlock-form"
-                  disabled={loading}
-                  className="mt-4 sm:mt-6 w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] dark:bg-slate-100 dark:hover:bg-white px-4 py-3 text-sm font-semibold text-white dark:text-slate-900 shadow-sm transition-all disabled:opacity-60"
-                >
-                  <Lock className="h-4 w-4" />
-                  <span>
-                    {loading
-                      ? 'กำลังตรวจสอบ...'
-                      : needsSetup
-                      ? 'บันทึกรหัสผ่านและเข้าจัดการ'
-                      : 'ปลดล็อกเข้าสู่ระบบจัดการ'}
-                  </span>
-                </button>
+                <div className="mt-4 sm:mt-6 space-y-2">
+                  <button
+                    type="submit"
+                    form="manage-unlock-form"
+                    disabled={loading}
+                    className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] dark:bg-slate-100 dark:hover:bg-white px-4 py-3 text-sm font-semibold text-white dark:text-slate-900 shadow-sm transition-all disabled:opacity-60"
+                  >
+                    <Lock className="h-4 w-4" />
+                    <span>
+                      {loading
+                        ? 'กำลังตรวจสอบ...'
+                        : needsSetup
+                        ? 'บันทึกรหัสผ่านและเข้าจัดการ'
+                        : 'ปลดล็อกเข้าสู่ระบบจัดการ'}
+                    </span>
+                  </button>
+                  {!needsSetup && onOpenChangePasscode && (
+                    <button
+                      type="button"
+                      onClick={onOpenChangePasscode}
+                      className="w-full inline-flex items-center justify-center gap-1 text-xs text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-400 py-1"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>เปลี่ยนรหัสผ่าน</span>
+                    </button>
+                  )}
+                </div>
               )}
             </section>
           </div>

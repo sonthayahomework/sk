@@ -1057,24 +1057,35 @@ export default function App() {
 
   if (viewMode === 'home' || !isUnlocked) {
     return (
-      <HomeScreen
-        needsSetup={needsSetup}
-        isUnlocked={isUnlocked}
-        propertyCount={properties.length}
-        roomCount={rooms.length}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onEnterTenant={() => setViewMode('tenant')}
-        onEnterManage={() => {
-          if (isUnlocked) setViewMode('manage');
-        }}
-        onUnlockSuccess={handleUnlockSuccess}
-        onLockManage={handleLockManage}
-        syncNotice={syncNotice}
-        onDismissSyncNotice={() => setSyncNotice(null)}
-        onImportSyncInput={handleImportSyncInput}
-        onRestoreBackupFromHome={(bundle) => applySyncedBundle(bundle, 'replace', false)}
-      />
+      <>
+        <HomeScreen
+          needsSetup={needsSetup}
+          isUnlocked={isUnlocked}
+          propertyCount={properties.length}
+          roomCount={rooms.length}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onEnterTenant={() => setViewMode('tenant')}
+          onEnterManage={() => {
+            if (isUnlocked) setViewMode('manage');
+          }}
+          onUnlockSuccess={handleUnlockSuccess}
+          onLockManage={handleLockManage}
+          onOpenChangePasscode={() => setAdminCredentialsModalOpen(true)}
+          syncNotice={syncNotice}
+          onDismissSyncNotice={() => setSyncNotice(null)}
+          onImportSyncInput={handleImportSyncInput}
+          onRestoreBackupFromHome={(bundle) => applySyncedBundle(bundle, 'replace', false)}
+        />
+        <AdminCredentialsModal
+          open={adminCredentialsModalOpen}
+          onSuccess={() => {
+            setIsUnlocked(true);
+            setNeedsSetup(false);
+          }}
+          onClose={() => setAdminCredentialsModalOpen(false)}
+        />
+      </>
     );
   }
 

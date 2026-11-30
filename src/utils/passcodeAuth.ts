@@ -121,7 +121,7 @@ function persistRememberState(rememberMe: boolean): void {
 }
 
 export function hasConfiguredPasscode(): boolean {
-  return true;
+  return readStoredLock() !== null;
 }
 
 export function isRememberedUnlocked(): boolean {
