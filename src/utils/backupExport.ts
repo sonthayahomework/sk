@@ -2,6 +2,7 @@ import {
   BackupBundle,
   ComputedRoomBill,
   DepositRecord,
+  DepositStatus,
   ElecBillingType,
   PaymentStatus,
   Property,
@@ -239,8 +240,67 @@ export function parseBackupJsonText(rawText: string): BackupBundle {
       dueDate: typeof r.dueDate === 'string' ? r.dueDate : undefined,
     }));
 
+  const validPropertyIds = new Set(properties.map((p) => p.id));
+  const normalizedRooms: RoomBill[] = rooms.map((r) => ({
+    ...r,
+    propertyId: validPropertyIds.has(r.propertyId)
+      ? r.propertyId
+      : properties[0]?.id || r.propertyId,
+  }));
+
   const deposits: DepositRecord[] = Array.isArray(obj.deposits)
-    ? (obj.deposits as DepositRecord[])
+    ? obj.deposits
+        .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
+        .map((d, idx) => {
+          const rawStatus = d.status;
+          const status =
+            rawStatus === DepositStatus.REFUNDED
+              ? DepositStatus.REFUNDED
+              : rawStatus === DepositStatus.DEDUCTED
+              ? DepositStatus.DEDUCTED
+              : DepositStatus.HELD;
+          const rawPropId =
+            typeof d.propertyId === 'string' && validPropertyIds.has(d.propertyId)
+              ? d.propertyId
+              : properties[0]?.id || 'prop-1';
+
+          return {
+            id:
+              typeof d.id === 'string' && d.id
+                ? d.id
+                : `dep-${Date.now()}-${idx}`,
+            propertyId: rawPropId,
+            roomNumber:
+              typeof d.roomNumber === 'string' && d.roomNumber.trim()
+                ? d.roomNumber.trim()
+                : `R-${idx + 1}`,
+            tenantName:
+              typeof d.tenantName === 'string' && d.tenantName.trim()
+                ? d.tenantName.trim()
+                : 'ไม่ระบุชื่อผู้เช่า',
+            tenantPhone:
+              typeof d.tenantPhone === 'string' && d.tenantPhone.trim()
+                ? d.tenantPhone.trim()
+                : undefined,
+            depositAmount: Math.max(0, Number(d.depositAmount) || 0),
+            advanceRent: Math.max(0, Number(d.advanceRent) || 0),
+            depositDate:
+              typeof d.depositDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.depositDate)
+                ? d.depositDate
+                : new Date().toISOString().slice(0, 10),
+            status,
+            deductionAmount: Math.max(0, Number(d.deductionAmount) || 0),
+            refundedAmount: Math.max(0, Number(d.refundedAmount) || 0),
+            settledDate:
+              typeof d.settledDate === 'string' && d.settledDate.trim()
+                ? d.settledDate.trim()
+                : undefined,
+            note:
+              typeof d.note === 'string' && d.note.trim()
+                ? d.note.trim()
+                : undefined,
+          };
+        })
     : [];
 
   return {
@@ -255,7 +315,7 @@ export function parseBackupJsonText(rawText: string): BackupBundle {
         ? obj.period
         : rooms[0]?.period || new Date().toISOString().slice(0, 7),
     properties,
-    rooms,
+    rooms: normalizedRooms,
     deposits,
   };
 }
@@ -468,16 +528,26 @@ function findHeaderRowIndex(values: string[][]): number {
   return bestScore >= 2 ? bestIdx : 0;
 }
 
-export function csvRowsToRooms(
+export interface CsvImportResult {
+  rooms: RoomBill[];
+  createdProperties: Property[];
+  importedPeriods: string[];
+}
+
+export function csvRowsToSyncResult(
   values: string[][],
   fallbackProperty: Property,
   allProperties: Property[],
   fallbackPeriod: string
-): RoomBill[] {
-  if (!values || values.length < 2) return [];
+): CsvImportResult {
+  if (!values || values.length < 2) {
+    return { rooms: [], createdProperties: [], importedPeriods: [] };
+  }
 
   const headerIdx = findHeaderRowIndex(values);
-  if (headerIdx >= values.length - 1) return [];
+  if (headerIdx >= values.length - 1) {
+    return { rooms: [], createdProperties: [], importedPeriods: [] };
+  }
 
   let effectiveFallbackPeriod = fallbackPeriod;
   for (let i = 0; i < headerIdx; i++) {
@@ -537,7 +607,7 @@ export function csvRowsToRooms(
   const idxElecType = col(['ประเภทค่าไฟ'], 21);
 
   if (idxRoom < 0 && idxTenant < 0 && idxRent < 0) {
-    return [];
+    return { rooms: [], createdProperties: [], importedPeriods: [] };
   }
 
   const toNum = (v: unknown, def = 0) => {
@@ -550,6 +620,15 @@ export function csvRowsToRooms(
   };
 
   const rooms: RoomBill[] = [];
+  const createdProperties: Property[] = [];
+  const workingProperties: Property[] = [...allProperties];
+  const findPropByName = (name: string) => {
+    const normalized = name.trim().toLowerCase();
+    return workingProperties.find(
+      (p) => p.name.trim().toLowerCase() === normalized || p.id.toLowerCase() === normalized
+    );
+  };
+
   const dataRows = values.slice(headerIdx + 1);
 
   dataRows.forEach((row, i) => {
@@ -572,8 +651,44 @@ export function csvRowsToRooms(
     }
 
     const propNameRaw = idxProp >= 0 ? String(row[idxProp] || '').trim() : '';
-    const matchedProp =
-      allProperties.find((p) => p.name === propNameRaw) || fallbackProperty;
+    let matchedProp = propNameRaw ? findPropByName(propNameRaw) : fallbackProperty;
+    if (!matchedProp && propNameRaw) {
+      const nextIndex = workingProperties.length + 1;
+      const newProp: Property = {
+        id: `prop-csv-${Date.now()}-${createdProperties.length + 1}`,
+        name: propNameRaw,
+        address: fallbackProperty.address || '-',
+        phone: fallbackProperty.phone || '-',
+        bankInfo:
+          fallbackProperty.bankInfo || 'ติดต่อสำนักงานหอพักเพื่อชำระเงิน',
+        receiverName: fallbackProperty.receiverName || 'ผู้จัดการหอพัก',
+        defaultElecRate:
+          idxElecRate >= 0
+            ? toNum(row[idxElecRate], fallbackProperty.defaultElecRate)
+            : fallbackProperty.defaultElecRate,
+        defaultElecType:
+          idxElecType >= 0
+            ? parseElecType(row[idxElecType])
+            : fallbackProperty.defaultElecType || ElecBillingType.PER_UNIT,
+        defaultWaterRate:
+          idxWaterRate >= 0
+            ? toNum(row[idxWaterRate], fallbackProperty.defaultWaterRate)
+            : fallbackProperty.defaultWaterRate,
+        defaultWaterType:
+          idxWaterType >= 0
+            ? parseWaterType(row[idxWaterType])
+            : fallbackProperty.defaultWaterType,
+        defaultWaterMinFee: fallbackProperty.defaultWaterMinFee || 100,
+        receiptPrefix: `SK${nextIndex}`,
+      };
+      workingProperties.push(newProp);
+      createdProperties.push(newProp);
+      matchedProp = newProp;
+    }
+    if (!matchedProp) {
+      matchedProp = fallbackProperty;
+    }
+
     const rawPeriod = idxPeriod >= 0 ? String(row[idxPeriod] || '').trim() : '';
     const period = inferPeriodFromLabel(rawPeriod, effectiveFallbackPeriod);
     const roomNumber = rawRoom || `R-${i + 1}`;
@@ -653,5 +768,16 @@ export function csvRowsToRooms(
     });
   });
 
-  return rooms;
+  const importedPeriods = Array.from(new Set(rooms.map((r) => r.period))).sort();
+  return { rooms, createdProperties, importedPeriods };
+}
+
+export function csvRowsToRooms(
+  values: string[][],
+  fallbackProperty: Property,
+  allProperties: Property[],
+  fallbackPeriod: string
+): RoomBill[] {
+  return csvRowsToSyncResult(values, fallbackProperty, allProperties, fallbackPeriod)
+    .rooms;
 }

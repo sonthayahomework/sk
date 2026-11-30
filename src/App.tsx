@@ -48,6 +48,7 @@ import {
 } from './utils/calculations';
 import {
   createBackupBundle,
+  CsvImportResult,
   downloadCsvExport,
   downloadJsonBackup,
 } from './utils/backupExport';
@@ -69,26 +70,20 @@ import {
   isRememberedUnlocked,
   lockManagement,
 } from './utils/passcodeAuth';
+import {
+  broadcastSyncMessage,
+  clearSyncParamFromUrl,
+  decodeSyncToken,
+  extractSyncFromInput,
+  LEGACY_STORAGE_KEYS,
+  parseCurrentUrlSyncState,
+  STORAGE_KEYS,
+  subscribeSyncEvents,
+} from './utils/syncEngine';
 
 type ActiveTab = 'billing' | 'arrears' | 'deposits' | 'overview' | 'receipts' | 'backup';
 type ThemeMode = 'dark' | 'light';
 type AppViewMode = 'home' | 'tenant' | 'manage';
-
-const STORAGE_KEYS = {
-  PROPERTIES: 'skledger_properties_v1',
-  ROOMS: 'skledger_rooms_v1',
-  DEPOSITS: 'skledger_deposits_v1',
-  PERIOD: 'skledger_period_v1',
-  THEME: 'skledger_theme_v1',
-};
-
-const LEGACY_STORAGE_KEYS: Record<string, string> = {
-  [STORAGE_KEYS.PROPERTIES]: 'dormledger_properties_v1',
-  [STORAGE_KEYS.ROOMS]: 'dormledger_rooms_v1',
-  [STORAGE_KEYS.DEPOSITS]: 'dormledger_deposits_v1',
-  [STORAGE_KEYS.PERIOD]: 'dormledger_period_v1',
-  [STORAGE_KEYS.THEME]: 'dormledger_theme_v1',
-};
 
 function loadFromStorage<T>(key: string, fallback: T): T {
   try {
@@ -115,10 +110,17 @@ export default function App() {
   });
 
   // View & Pure Frontend Management Lock State
-  const [viewMode, setViewMode] = useState<AppViewMode>('home');
+  const [viewMode, setViewMode] = useState<AppViewMode>(() => {
+    const urlState = parseCurrentUrlSyncState();
+    return urlState.viewMode === 'tenant' ? 'tenant' : 'home';
+  });
   const [needsSetup, setNeedsSetup] = useState(() => !hasConfiguredPasscode());
   const [isUnlocked, setIsUnlocked] = useState(() => isRememberedUnlocked());
   const [adminCredentialsModalOpen, setAdminCredentialsModalOpen] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const [properties, setProperties] = useState<Property[]>(() =>
     loadFromStorage(STORAGE_KEYS.PROPERTIES, INITIAL_PROPERTIES)
@@ -139,6 +141,8 @@ export default function App() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | PaymentStatus>('ALL');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const isMountedRef = useRef(false);
+  const skipNextBroadcastRef = useRef(false);
 
   // Modals
   const [propertyModalOpen, setPropertyModalOpen] = useState(false);
@@ -169,22 +173,63 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  // Persist domain data locally
+  // Persist domain data locally and notify all other open tabs
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.PROPERTIES, JSON.stringify(properties));
-  }, [properties]);
+    if (!isMountedRef.current) {
+      isMountedRef.current = true;
+      return;
+    }
+    try {
+      localStorage.setItem(STORAGE_KEYS.PROPERTIES, JSON.stringify(properties));
+      localStorage.setItem(STORAGE_KEYS.ROOMS, JSON.stringify(rooms));
+      localStorage.setItem(STORAGE_KEYS.DEPOSITS, JSON.stringify(deposits));
+      localStorage.setItem(STORAGE_KEYS.PERIOD, JSON.stringify(period));
+    } catch {
+      // ignore storage quota errors
+    }
+    if (skipNextBroadcastRef.current) {
+      skipNextBroadcastRef.current = false;
+      return;
+    }
+    broadcastSyncMessage('DATA_UPDATED');
+  }, [properties, rooms, deposits, period]);
 
+  // Keep activePropertyId valid whenever properties sync/change
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.ROOMS, JSON.stringify(rooms));
-  }, [rooms]);
+    if (
+      activePropertyId !== 'ALL' &&
+      !properties.some((p) => p.id === activePropertyId)
+    ) {
+      setActivePropertyId('ALL');
+    }
+  }, [properties, activePropertyId]);
 
+  // Subscribe to real-time updates from other tabs/windows (BroadcastChannel + storage)
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.DEPOSITS, JSON.stringify(deposits));
-  }, [deposits]);
+    const reloadDomainFromStorage = () => {
+      skipNextBroadcastRef.current = true;
+      const nextProps = loadFromStorage(STORAGE_KEYS.PROPERTIES, INITIAL_PROPERTIES);
+      const nextRooms = loadFromStorage(STORAGE_KEYS.ROOMS, INITIAL_ROOMS);
+      const nextDeposits = loadFromStorage(STORAGE_KEYS.DEPOSITS, INITIAL_DEPOSITS);
+      const nextPeriod = loadFromStorage(STORAGE_KEYS.PERIOD, INITIAL_PERIOD);
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.PERIOD, JSON.stringify(period));
-  }, [period]);
+      setProperties(nextProps);
+      setRooms(nextRooms);
+      setDeposits(nextDeposits);
+      setPeriod(nextPeriod);
+      setSyncNotice({
+        type: 'success',
+        text: `ซิงค์ข้อมูลล่าสุดอัตโนมัติแล้ว (${nextProps.length} หอพัก · ${nextRooms.length} รายการบิล)`,
+      });
+    };
+
+    const reloadAuthFromStorage = () => {
+      setNeedsSetup(!hasConfiguredPasscode());
+      setIsUnlocked(isRememberedUnlocked());
+    };
+
+    return subscribeSyncEvents(reloadDomainFromStorage, reloadAuthFromStorage);
+  }, []);
 
   const handleUnlockSuccess = () => {
     setIsUnlocked(true);
@@ -438,59 +483,237 @@ export default function App() {
     setCarryOverConfirmOpen(false);
   };
 
-  const handleRestoreBackup = (
+  const applySyncedBundle = (
     bundle: BackupBundle,
-    mode: 'replace' | 'merge'
+    mode: 'replace' | 'merge',
+    navigateToBilling = false
   ) => {
     if (mode === 'replace') {
       setProperties(bundle.properties);
       setRooms(bundle.rooms);
       setDeposits(bundle.deposits);
-      if (bundle.period) setPeriod(bundle.period);
+      if (bundle.period) {
+        setPeriod(bundle.period);
+      } else if (bundle.rooms.length > 0) {
+        const latest = [...bundle.rooms].map((r) => r.period).sort().pop();
+        if (latest) setPeriod(latest);
+      }
       setActivePropertyId(
         bundle.properties.length === 1 ? bundle.properties[0].id : 'ALL'
       );
     } else {
+      const propIdRemap = new Map<string, string>();
       setProperties((prev) => {
-        const map = new Map(prev.map((p) => [p.id, p]));
-        bundle.properties.forEach((p) => map.set(p.id, p));
-        return Array.from(map.values());
+        const byId = new Map(prev.map((p) => [p.id, p]));
+        const byName = new Map(
+          prev.map((p) => [p.name.trim().toLowerCase(), p.id])
+        );
+        bundle.properties.forEach((p) => {
+          const existingId = byId.has(p.id)
+            ? p.id
+            : byName.get(p.name.trim().toLowerCase());
+          if (existingId) {
+            propIdRemap.set(p.id, existingId);
+            byId.set(existingId, { ...p, id: existingId });
+          } else {
+            propIdRemap.set(p.id, p.id);
+            byId.set(p.id, p);
+          }
+        });
+        return Array.from(byId.values());
       });
+
       setRooms((prev) => {
         const map = new Map(prev.map((r) => [r.id, r]));
-        bundle.rooms.forEach((r) => map.set(r.id, r));
-        return Array.from(map.values());
+        const keyToId = new Map(
+          prev.map((r) => [
+            `${r.propertyId}::${r.period}::${r.roomNumber.trim().toLowerCase()}`,
+            r.id,
+          ])
+        );
+        bundle.rooms.forEach((r) => {
+          const mappedPropId = propIdRemap.get(r.propertyId) || r.propertyId;
+          const naturalKey = `${mappedPropId}::${r.period}::${r.roomNumber
+            .trim()
+            .toLowerCase()}`;
+          const existingId = map.has(r.id) ? r.id : keyToId.get(naturalKey);
+          const finalId = existingId || r.id;
+          map.set(finalId, { ...r, id: finalId, propertyId: mappedPropId });
+          keyToId.set(naturalKey, finalId);
+        });
+        const merged = Array.from(map.values());
+        if (
+          bundle.period &&
+          !merged.some((r) => r.period === period) &&
+          merged.some((r) => r.period === bundle.period)
+        ) {
+          setPeriod(bundle.period);
+        }
+        return merged;
       });
+
       setDeposits((prev) => {
         const map = new Map(prev.map((d) => [d.id, d]));
-        bundle.deposits.forEach((d) => map.set(d.id, d));
+        bundle.deposits.forEach((d) => {
+          const mappedPropId = propIdRemap.get(d.propertyId) || d.propertyId;
+          map.set(d.id, { ...d, propertyId: mappedPropId });
+        });
         return Array.from(map.values());
       });
     }
-    setActiveTab('billing');
+
+    if (navigateToBilling) {
+      setActiveTab('billing');
+    }
+  };
+
+  const handleRestoreBackup = (
+    bundle: BackupBundle,
+    mode: 'replace' | 'merge'
+  ) => {
+    applySyncedBundle(bundle, mode, true);
+    setSyncNotice({
+      type: 'success',
+      text: `ซิงค์ข้อมูลจากไฟล์สำรองเรียบร้อย (${bundle.properties.length} หอพัก · ${bundle.rooms.length} บิล)`,
+    });
   };
 
   const handleImportCsvRooms = (
-    importedRooms: RoomBill[],
+    result: CsvImportResult,
     replaceCurrentScope: boolean
   ) => {
+    const { rooms: importedRooms, createdProperties, importedPeriods } = result;
+
+    if (createdProperties.length > 0) {
+      setProperties((prev) => {
+        const map = new Map(prev.map((p) => [p.id, p]));
+        createdProperties.forEach((p) => map.set(p.id, p));
+        return Array.from(map.values());
+      });
+    }
+
     setRooms((prev) => {
-      if (!replaceCurrentScope) {
-        return [...prev, ...importedRooms];
+      if (replaceCurrentScope) {
+        const importedPeriodSet = new Set(importedRooms.map((r) => r.period));
+        const importedPropSet = new Set(importedRooms.map((r) => r.propertyId));
+        const kept = prev.filter(
+          (r) => !(importedPeriodSet.has(r.period) && importedPropSet.has(r.propertyId))
+        );
+        return [...kept, ...importedRooms];
       }
-      const importedPeriods = new Set(importedRooms.map((r) => r.period));
-      const importedProps = new Set(importedRooms.map((r) => r.propertyId));
-      const kept = prev.filter(
-        (r) => !(importedPeriods.has(r.period) && importedProps.has(r.propertyId))
+
+      const map = new Map(prev.map((r) => [r.id, r]));
+      const keyToId = new Map(
+        prev.map((r) => [
+          `${r.propertyId}::${r.period}::${r.roomNumber.trim().toLowerCase()}`,
+          r.id,
+        ])
       );
-      return [...kept, ...importedRooms];
+      importedRooms.forEach((r) => {
+        const naturalKey = `${r.propertyId}::${r.period}::${r.roomNumber
+          .trim()
+          .toLowerCase()}`;
+        const existingId = keyToId.get(naturalKey);
+        if (existingId) {
+          map.set(existingId, { ...r, id: existingId });
+        } else {
+          map.set(r.id, r);
+          keyToId.set(naturalKey, r.id);
+        }
+      });
+      return Array.from(map.values());
     });
-    if (importedRooms.length > 0 && !importedRooms.some((r) => r.period === period)) {
-      const latestPeriod = [...importedRooms].map((r) => r.period).sort().pop();
+
+    if (importedPeriods.length > 0 && !importedPeriods.includes(period)) {
+      const latestPeriod = importedPeriods[importedPeriods.length - 1];
       if (latestPeriod) setPeriod(latestPeriod);
     }
+
+    const importedPropIds = new Set(importedRooms.map((r) => r.propertyId));
+    if (
+      activePropertyId !== 'ALL' &&
+      (importedPropIds.size > 1 || !importedPropIds.has(activePropertyId))
+    ) {
+      setActivePropertyId('ALL');
+    }
+
+    setSyncNotice({
+      type: 'success',
+      text: `นำเข้าและซิงค์ข้อมูล CSV สำเร็จ (${importedRooms.length} ห้อง${
+        createdProperties.length > 0
+          ? ` · สร้าง ${createdProperties.length} หอพักใหม่`
+          : ''
+      })`,
+    });
     setActiveTab('billing');
   };
+
+  const handleImportSyncInput = async (
+    rawInput: string
+  ): Promise<{ ok: boolean; summary?: string; error?: string }> => {
+    const extracted = extractSyncFromInput(rawInput);
+    if (!extracted) {
+      return {
+        ok: false,
+        error: 'ไม่พบรหัสหรือลิงก์ซิงค์ที่ถูกต้อง กรุณาตรวจสอบข้อความที่วาง',
+      };
+    }
+
+    try {
+      const bundle = await decodeSyncToken(extracted.token);
+      applySyncedBundle(bundle, 'replace', viewMode === 'manage');
+      const summary = `ซิงค์ข้อมูลล่าสุดสำเร็จ (${bundle.properties.length} หอพัก · ${bundle.rooms.length} บิล · ${bundle.deposits.length} มัดจำ)`;
+      setSyncNotice({ type: 'success', text: summary });
+      if (extracted.viewMode === 'tenant') {
+        setViewMode('tenant');
+      }
+      return { ok: true, summary };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error ? err.message : 'ไม่สามารถถอดรหัสข้อมูลซิงค์ได้',
+      };
+    }
+  };
+
+  // Auto-apply #sync= payload from URL on initial mount or hash navigation
+  useEffect(() => {
+    const processUrlSync = async () => {
+      const urlState = parseCurrentUrlSyncState();
+      if (urlState.viewMode === 'tenant') {
+        setViewMode('tenant');
+      }
+      if (!urlState.token) return;
+
+      try {
+        const bundle = await decodeSyncToken(urlState.token);
+        applySyncedBundle(bundle, 'replace', false);
+        setSyncNotice({
+          type: 'success',
+          text: `ซิงค์ข้อมูลจากลิงก์เรียบร้อย (${bundle.properties.length} หอพัก · ${bundle.rooms.length} บิล)`,
+        });
+      } catch (err) {
+        setSyncNotice({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'ไม่สามารถซิงค์ข้อมูลจากลิงก์นี้ได้',
+        });
+      } finally {
+        clearSyncParamFromUrl(urlState.viewMode);
+      }
+    };
+
+    void processUrlSync();
+    const onHashChange = () => {
+      void processUrlSync();
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleExportCsv = () => {
     downloadCsvExport(visibleRooms, properties, `SKLedger-billing-${period}.csv`);
@@ -561,6 +784,9 @@ export default function App() {
           onBackHome={() => setViewMode('home')}
           onOpenManage={() => setViewMode(isUnlocked ? 'manage' : 'home')}
           onViewReceipt={(roomId) => setReceiptRoomId(roomId)}
+          syncNotice={syncNotice}
+          onDismissSyncNotice={() => setSyncNotice(null)}
+          onImportSyncInput={handleImportSyncInput}
         />
         <ReceiptModal
           readOnly
@@ -587,6 +813,10 @@ export default function App() {
         }}
         onUnlockSuccess={handleUnlockSuccess}
         onLockManage={handleLockManage}
+        syncNotice={syncNotice}
+        onDismissSyncNotice={() => setSyncNotice(null)}
+        onImportSyncInput={handleImportSyncInput}
+        onRestoreBackupFromHome={(bundle) => applySyncedBundle(bundle, 'replace', false)}
       />
     );
   }
@@ -1287,7 +1517,7 @@ export default function App() {
             />
           )}
 
-          {/* Local Backup Export / Import Panel */}
+          {/* Local Backup Export / Import & Sync Panel */}
           {activeTab === 'backup' && (
             <BackupPanel
               properties={properties}
@@ -1297,6 +1527,7 @@ export default function App() {
               activePropertyId={activePropertyId}
               onRestoreBackup={handleRestoreBackup}
               onImportCsvRooms={handleImportCsvRooms}
+              onImportSyncInput={handleImportSyncInput}
             />
           )}
         </main>

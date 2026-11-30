@@ -1,3 +1,5 @@
+import { broadcastSyncMessage } from './syncEngine';
+
 const LOCK_STORAGE_KEY = 'skledger_manage_lock_v1';
 const REMEMBER_STORAGE_KEY = 'skledger_manage_remember_v1';
 const REMEMBER_TTL_MS = 180 * 24 * 60 * 60 * 1000;
@@ -162,6 +164,7 @@ export async function setupPasscode(
     };
     localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(record));
     persistRememberState(rememberMe);
+    broadcastSyncMessage('AUTH_UPDATED');
     return { ok: true };
   } catch (err) {
     return {
@@ -202,6 +205,7 @@ export async function verifyPasscode(
     }
 
     persistRememberState(rememberMe);
+    broadcastSyncMessage('AUTH_UPDATED');
     return { ok: true };
   } catch (err) {
     return {
@@ -260,6 +264,7 @@ export async function changePasscode(
     };
     localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(updated));
     persistRememberState(rememberMe);
+    broadcastSyncMessage('AUTH_UPDATED');
     return { ok: true };
   } catch (err) {
     return {
@@ -275,6 +280,7 @@ export async function changePasscode(
 export function lockManagement(): void {
   try {
     localStorage.removeItem(REMEMBER_STORAGE_KEY);
+    broadcastSyncMessage('AUTH_UPDATED');
   } catch {
     // ignore storage errors
   }

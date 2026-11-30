@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calculator,
   Download,
@@ -65,6 +65,13 @@ export const DepositsPanel: React.FC<DepositsPanelProps> = ({
   const [status, setStatus] = useState<DepositStatus>(DepositStatus.HELD);
   const [deductionAmount, setDeductionAmount] = useState(0);
   const [note, setNote] = useState('');
+
+  useEffect(() => {
+    if (properties.length === 0) return;
+    if (!properties.some((p) => p.id === propertyId)) {
+      setPropertyId(properties[0].id);
+    }
+  }, [properties, propertyId]);
 
   const propMap = useMemo(
     () => new Map(properties.map((p) => [p.id, p])),

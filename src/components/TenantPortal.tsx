@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Building2,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   FileText,
+  Link2,
   Lock,
   Moon,
   Phone,
@@ -41,6 +43,11 @@ interface TenantPortalProps {
   onBackHome: () => void;
   onOpenManage: () => void;
   onViewReceipt: (roomId: string) => void;
+  syncNotice?: { type: 'success' | 'error'; text: string } | null;
+  onDismissSyncNotice?: () => void;
+  onImportSyncInput?: (
+    rawInput: string
+  ) => Promise<{ ok: boolean; summary?: string; error?: string }>;
 }
 
 export const TenantPortal: React.FC<TenantPortalProps> = ({
@@ -54,9 +61,25 @@ export const TenantPortal: React.FC<TenantPortalProps> = ({
   onBackHome,
   onOpenManage,
   onViewReceipt,
+  syncNotice,
+  onDismissSyncNotice,
+  onImportSyncInput,
 }) => {
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [syncInput, setSyncInput] = useState('');
+  const [syncLoading, setSyncLoading] = useState(false);
+  const [localSyncError, setLocalSyncError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (
+      selectedPropertyId !== 'ALL' &&
+      !properties.some((p) => p.id === selectedPropertyId)
+    ) {
+      setSelectedPropertyId('ALL');
+    }
+  }, [properties, selectedPropertyId]);
 
   const propertyMap = useMemo(() => {
     const map = new Map<string, Property>();
@@ -126,6 +149,20 @@ export const TenantPortal: React.FC<TenantPortalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onImportSyncInput && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncOpen((prev) => !prev);
+                  setLocalSyncError(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/60 px-2.5 py-1.5 text-xs font-medium text-teal-800 dark:text-teal-300 hover:bg-teal-100 whitespace-nowrap"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">ซิงค์บิลล่าสุด</span>
+                <span className="sm:hidden">ซิงค์</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenManage}
@@ -153,6 +190,78 @@ export const TenantPortal: React.FC<TenantPortalProps> = ({
 
       {/* Content */}
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 py-5 sm:py-6 space-y-5 no-print">
+        {syncNotice && (
+          <div
+            className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium ${
+              syncNotice.type === 'success'
+                ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
+                : 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/50 text-red-800 dark:text-red-300'
+            }`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{syncNotice.text}</span>
+            </span>
+            {onDismissSyncNotice && (
+              <button
+                type="button"
+                onClick={onDismissSyncNotice}
+                className="text-[11px] opacity-75 hover:opacity-100"
+              >
+                ปิด
+              </button>
+            )}
+          </div>
+        )}
+
+        {syncOpen && onImportSyncInput && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!syncInput.trim()) return;
+              setSyncLoading(true);
+              setLocalSyncError(null);
+              try {
+                const res = await onImportSyncInput(syncInput);
+                if (!res.ok) {
+                  setLocalSyncError(res.error || 'ไม่สามารถซิงค์ข้อมูลได้');
+                  return;
+                }
+                setSyncInput('');
+                setSyncOpen(false);
+              } finally {
+                setSyncLoading(false);
+              }
+            }}
+            className="rounded-xl border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 p-3.5 space-y-2"
+          >
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              วางลิงก์หรือรหัสซิงค์จากผู้ดูแลหอพักเพื่ออัปเดตบิลล่าสุดบนเครื่องนี้
+            </div>
+            {localSyncError && (
+              <div className="text-xs text-red-600 dark:text-red-400">
+                {localSyncError}
+              </div>
+            )}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={syncInput}
+                onChange={(e) => setSyncInput(e.target.value)}
+                placeholder="วางลิงก์ซิงค์ หรือ รหัส SKL-SYNC:..."
+                className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={syncLoading || !syncInput.trim()}
+                className="rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 whitespace-nowrap"
+              >
+                {syncLoading ? 'กำลังซิงค์...' : 'อัปเดตข้อมูล'}
+              </button>
+            </div>
+          </form>
+        )}
+
         {/* Filters */}
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
           <div className="flex flex-col md:flex-row md:items-center gap-3">

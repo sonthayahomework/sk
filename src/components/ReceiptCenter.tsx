@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckSquare, Download, Printer, Square } from 'lucide-react';
 import {
   ComputedRoomBill,
@@ -24,11 +24,24 @@ export const ReceiptCenter: React.FC<ReceiptCenterProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     rooms.map((r) => r.id)
   );
+  const knownRoomIdsRef = useRef<Set<string>>(new Set(rooms.map((r) => r.id)));
   const [layoutMode, setLayoutMode] = useState<ReceiptLayoutMode>('compact-5');
   const [includeArrears, setIncludeArrears] = useState(true);
   const [savingPdf, setSavingPdf] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  useEffect(() => {
+    const currentIdSet = new Set(rooms.map((r) => r.id));
+    const newlyAdded = rooms
+      .map((r) => r.id)
+      .filter((id) => !knownRoomIdsRef.current.has(id));
+    setSelectedIds((prev) => {
+      const kept = prev.filter((id) => currentIdSet.has(id));
+      return newlyAdded.length > 0 ? [...kept, ...newlyAdded] : kept;
+    });
+    knownRoomIdsRef.current = currentIdSet;
+  }, [rooms]);
 
   const propMap = useMemo(
     () => new Map(properties.map((p) => [p.id, p])),
