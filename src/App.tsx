@@ -66,6 +66,8 @@ import { HomeScreen } from './components/HomeScreen';
 import { TenantPortal } from './components/TenantPortal';
 import { AdminCredentialsModal } from './components/AdminCredentialsModal';
 import {
+  applySyncedPasscodeLock,
+  getStoredPasscodeLock,
   hasConfiguredPasscode,
   isRememberedUnlocked,
   lockManagement,
@@ -80,6 +82,21 @@ import {
   STORAGE_KEYS,
   subscribeSyncEvents,
 } from './utils/syncEngine';
+import {
+  cloudDeleteDeposit,
+  cloudDeletePropertyWithChildren,
+  cloudDeleteRoom,
+  cloudImportCsvScope,
+  cloudMergeBundle,
+  cloudReplaceAll,
+  cloudSetPeriod,
+  cloudUpsertDeposit,
+  cloudUpsertProperty,
+  cloudUpsertRoom,
+  cloudUpsertRooms,
+  initializeOrSubscribeCloudLedger,
+} from './utils/firestoreSync';
+import { toSafeDocId } from './utils/idUtils';
 
 type ActiveTab = 'billing' | 'arrears' | 'deposits' | 'overview' | 'receipts' | 'backup';
 type ThemeMode = 'dark' | 'light';
@@ -143,6 +160,18 @@ export default function App() {
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const isMountedRef = useRef(false);
   const skipNextBroadcastRef = useRef(false);
+  const viewModeRef = useRef<AppViewMode>(viewMode);
+  const initialCloudPeriodSyncedRef = useRef(false);
+  const initialSnapshotRef = useRef({
+    properties,
+    rooms,
+    deposits,
+    period,
+  });
+
+  useEffect(() => {
+    viewModeRef.current = viewMode;
+  }, [viewMode]);
 
   // Modals
   const [propertyModalOpen, setPropertyModalOpen] = useState(false);
@@ -230,6 +259,61 @@ export default function App() {
 
     return subscribeSyncEvents(reloadDomainFromStorage, reloadAuthFromStorage);
   }, []);
+
+  // Subscribe to real-time cross-device updates from Firestore
+  useEffect(() => {
+    return initializeOrSubscribeCloudLedger({
+      localSnapshot: initialSnapshotRef.current,
+      localLock: getStoredPasscodeLock(),
+      onCloudProperties: (nextProps) => {
+        skipNextBroadcastRef.current = true;
+        setProperties(nextProps);
+      },
+      onCloudRooms: (nextRooms) => {
+        skipNextBroadcastRef.current = true;
+        setRooms(nextRooms);
+      },
+      onCloudDeposits: (nextDeposits) => {
+        skipNextBroadcastRef.current = true;
+        setDeposits(nextDeposits);
+      },
+      onCloudPeriod: (nextPeriod) => {
+        if (
+          !initialCloudPeriodSyncedRef.current ||
+          viewModeRef.current !== 'tenant'
+        ) {
+          initialCloudPeriodSyncedRef.current = true;
+          skipNextBroadcastRef.current = true;
+          setPeriod(nextPeriod);
+        }
+      },
+      onCloudLock: (remoteLock) => {
+        const changed = applySyncedPasscodeLock(remoteLock);
+        if (changed) {
+          setNeedsSetup(!hasConfiguredPasscode());
+          setIsUnlocked(isRememberedUnlocked());
+        }
+      },
+      onRemoteUpdateToast: (message) => {
+        setSyncNotice({ type: 'success', text: message });
+      },
+      onError: () => {
+        setSyncNotice({
+          type: 'error',
+          text: 'ไม่สามารถเชื่อมต่อระบบซิงค์คลาวด์ได้ชั่วคราว ข้อมูลยังถูกบันทึกไว้ในเครื่องนี้',
+        });
+      },
+    });
+  }, []);
+
+  const syncCloudWrite = (task: Promise<void>) => {
+    void task.catch(() => {
+      setSyncNotice({
+        type: 'error',
+        text: 'ไม่สามารถซิงค์ข้อมูลขึ้นคลาวด์ได้ชั่วคราว กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ต',
+      });
+    });
+  };
 
   const handleUnlockSuccess = () => {
     setIsUnlocked(true);
@@ -319,15 +403,31 @@ export default function App() {
     ? properties.find((p) => p.id === receiptRoom.propertyId) || null
     : null;
 
+  const handleManagePeriodChange = (nextPeriod: string) => {
+    setPeriod(nextPeriod);
+    syncCloudWrite(cloudSetPeriod(nextPeriod));
+  };
+
   const handleUpdateRoom = (roomId: string, patch: Partial<RoomBill>) => {
+    const target = rooms.find((r) => r.id === roomId);
+    if (!target) return;
+    const updated: RoomBill = { ...target, ...patch };
     setRooms((prev) =>
       prev.map((r) => (r.id === roomId ? { ...r, ...patch } : r))
     );
+    syncCloudWrite(cloudUpsertRoom(updated));
   };
 
   const handleBulkUpdateStatus = (roomIds: string[], status: PaymentStatus) => {
     const idSet = new Set(roomIds);
     const today = new Date().toISOString().slice(0, 10);
+    const updatedList: RoomBill[] = rooms
+      .filter((r) => idSet.has(r.id))
+      .map((r) => ({
+        ...r,
+        paymentStatus: status,
+        paidAt: status === PaymentStatus.PAID ? r.paidAt || today : undefined,
+      }));
     setRooms((prev) =>
       prev.map((r) =>
         idSet.has(r.id)
@@ -339,11 +439,20 @@ export default function App() {
           : r
       )
     );
+    syncCloudWrite(cloudUpsertRooms(updatedList));
   };
 
   const handleSettleRoomIds = (roomIds: string[]) => {
     const idSet = new Set(roomIds);
     const today = new Date().toISOString().slice(0, 10);
+    const updatedList: RoomBill[] = rooms
+      .filter((r) => idSet.has(r.id))
+      .map((r) => ({
+        ...r,
+        paymentStatus: PaymentStatus.PAID,
+        paidAt: today,
+        paymentMethod: r.paymentMethod || 'โอนเงิน',
+      }));
     setRooms((prev) =>
       prev.map((r) =>
         idSet.has(r.id)
@@ -356,35 +465,49 @@ export default function App() {
           : r
       )
     );
+    syncCloudWrite(cloudUpsertRooms(updatedList));
   };
 
   const handleSaveRoom = (saved: RoomBill) => {
+    const normalized: RoomBill = {
+      ...saved,
+      id: toSafeDocId(saved.id, 'room'),
+      propertyId: toSafeDocId(saved.propertyId, 'prop'),
+    };
     setRooms((prev) => {
-      const exists = prev.some((r) => r.id === saved.id);
+      const exists = prev.some((r) => r.id === normalized.id);
       if (exists) {
-        return prev.map((r) => (r.id === saved.id ? saved : r));
+        return prev.map((r) => (r.id === normalized.id ? normalized : r));
       }
-      return [...prev, saved];
+      return [...prev, normalized];
     });
+    syncCloudWrite(cloudUpsertRoom(normalized));
     setRoomModalOpen(false);
     setEditingRoom(null);
   };
 
   const handleDeleteRoomConfirm = () => {
     if (!deleteTargetRoom) return;
-    setRooms((prev) => prev.filter((r) => r.id !== deleteTargetRoom.id));
+    const targetId = deleteTargetRoom.id;
+    setRooms((prev) => prev.filter((r) => r.id !== targetId));
+    syncCloudWrite(cloudDeleteRoom(targetId));
     setDeleteTargetRoom(null);
   };
 
   const handleSaveProperty = (saved: Property) => {
+    const normalized: Property = {
+      ...saved,
+      id: toSafeDocId(saved.id, 'prop'),
+    };
     setProperties((prev) => {
-      const exists = prev.some((p) => p.id === saved.id);
+      const exists = prev.some((p) => p.id === normalized.id);
       if (exists) {
-        return prev.map((p) => (p.id === saved.id ? saved : p));
+        return prev.map((p) => (p.id === normalized.id ? normalized : p));
       }
-      return [...prev, saved];
+      return [...prev, normalized];
     });
-    setActivePropertyId(saved.id);
+    syncCloudWrite(cloudUpsertProperty(normalized));
+    setActivePropertyId(normalized.id);
     setPropertyModalOpen(false);
     setEditingProperty(null);
   };
@@ -398,27 +521,44 @@ export default function App() {
   const handleDeletePropertyConfirm = () => {
     if (!deleteTargetProperty) return;
     const targetId = deleteTargetProperty.id;
+    const childRoomIds = rooms
+      .filter((r) => r.propertyId === targetId)
+      .map((r) => r.id);
+    const childDepositIds = deposits
+      .filter((d) => d.propertyId === targetId)
+      .map((d) => d.id);
+
     setProperties((prev) => prev.filter((p) => p.id !== targetId));
     setRooms((prev) => prev.filter((r) => r.propertyId !== targetId));
     setDeposits((prev) => prev.filter((d) => d.propertyId !== targetId));
     if (activePropertyId === targetId) {
       setActivePropertyId('ALL');
     }
+    syncCloudWrite(
+      cloudDeletePropertyWithChildren(targetId, childRoomIds, childDepositIds)
+    );
     setDeleteTargetProperty(null);
   };
 
   const handleSaveDeposit = (record: DepositRecord) => {
+    const normalized: DepositRecord = {
+      ...record,
+      id: toSafeDocId(record.id, 'dep'),
+      propertyId: toSafeDocId(record.propertyId, 'prop'),
+    };
     setDeposits((prev) => {
-      const exists = prev.some((d) => d.id === record.id);
+      const exists = prev.some((d) => d.id === normalized.id);
       if (exists) {
-        return prev.map((d) => (d.id === record.id ? record : d));
+        return prev.map((d) => (d.id === normalized.id ? normalized : d));
       }
-      return [record, ...prev];
+      return [normalized, ...prev];
     });
+    syncCloudWrite(cloudUpsertDeposit(normalized));
   };
 
   const handleDeleteDeposit = (id: string) => {
     setDeposits((prev) => prev.filter((d) => d.id !== id));
+    syncCloudWrite(cloudDeleteDeposit(id));
   };
 
   // Carry over current month's closing meters to next month's opening meters
@@ -436,50 +576,55 @@ export default function App() {
     }
 
     const propMap = new Map(properties.map((p) => [p.id, p]));
+    const stamp = Date.now();
+    const carriedRooms: RoomBill[] = sourceRooms.map((src, idx) => {
+      const prop = propMap.get(src.propertyId);
+      const existing = rooms.find(
+        (r) =>
+          r.period === nextPeriod &&
+          r.propertyId === src.propertyId &&
+          r.roomNumber === src.roomNumber
+      );
 
-    setRooms((prev) => {
-      const updated = [...prev];
-      sourceRooms.forEach((src) => {
-        const prop = propMap.get(src.propertyId);
-        const existingIdx = updated.findIndex(
-          (r) =>
-            r.period === nextPeriod &&
-            r.propertyId === src.propertyId &&
-            r.roomNumber === src.roomNumber
-        );
-
-        const nextRoom: RoomBill = {
-          ...src,
-          id:
-            existingIdx >= 0
-              ? updated[existingIdx].id
-              : `room-${src.propertyId}-${nextPeriod}-${src.roomNumber}-${Date.now()}`,
-          period: nextPeriod,
-          elecPrev: src.elecCurr,
-          elecCurr: 0,
-          waterPrev: src.waterCurr,
-          waterCurr: 0,
-          paymentStatus: PaymentStatus.UNPAID,
-          paidAt: undefined,
-          paymentMethod: undefined,
-          receiptNumber: generateReceiptNumber(
-            prop?.receiptPrefix || 'SKL',
-            nextPeriod,
-            src.roomNumber
+      return {
+        ...src,
+        id:
+          existing?.id ||
+          toSafeDocId(
+            `room-${src.propertyId}-${nextPeriod}-${src.roomNumber}-${stamp}-${idx}`,
+            'room'
           ),
-          dueDate: `${nextPeriod}-05`,
-        };
+        period: nextPeriod,
+        elecPrev: src.elecCurr,
+        elecCurr: 0,
+        waterPrev: src.waterCurr,
+        waterCurr: 0,
+        paymentStatus: PaymentStatus.UNPAID,
+        paidAt: undefined,
+        paymentMethod: undefined,
+        receiptNumber: generateReceiptNumber(
+          prop?.receiptPrefix || 'SKL',
+          nextPeriod,
+          src.roomNumber
+        ),
+        dueDate: `${nextPeriod}-05`,
+      };
+    });
 
-        if (existingIdx >= 0) {
-          updated[existingIdx] = nextRoom;
-        } else {
-          updated.push(nextRoom);
+    const carriedMap = new Map(carriedRooms.map((r) => [r.id, r]));
+    setRooms((prev) => {
+      const nextList = prev.map((r) => carriedMap.get(r.id) || r);
+      const existingIds = new Set(prev.map((r) => r.id));
+      carriedRooms.forEach((r) => {
+        if (!existingIds.has(r.id)) {
+          nextList.push(r);
         }
       });
-      return updated;
+      return nextList;
     });
 
     setPeriod(nextPeriod);
+    syncCloudWrite(cloudUpsertRooms(carriedRooms, nextPeriod));
     setCarryOverConfirmOpen(false);
   };
 
@@ -489,77 +634,107 @@ export default function App() {
     navigateToBilling = false
   ) => {
     if (mode === 'replace') {
+      const latestFromRooms =
+        bundle.rooms.length > 0
+          ? [...bundle.rooms].map((r) => r.period).sort().pop()
+          : undefined;
+      const nextPeriod = bundle.period || latestFromRooms || period;
+
       setProperties(bundle.properties);
       setRooms(bundle.rooms);
       setDeposits(bundle.deposits);
-      if (bundle.period) {
-        setPeriod(bundle.period);
-      } else if (bundle.rooms.length > 0) {
-        const latest = [...bundle.rooms].map((r) => r.period).sort().pop();
-        if (latest) setPeriod(latest);
+      if (nextPeriod) {
+        setPeriod(nextPeriod);
       }
       setActivePropertyId(
         bundle.properties.length === 1 ? bundle.properties[0].id : 'ALL'
       );
+
+      syncCloudWrite(
+        cloudReplaceAll({
+          properties: bundle.properties,
+          rooms: bundle.rooms,
+          deposits: bundle.deposits,
+          period: nextPeriod,
+        })
+      );
     } else {
       const propIdRemap = new Map<string, string>();
-      setProperties((prev) => {
-        const byId = new Map(prev.map((p) => [p.id, p]));
-        const byName = new Map(
-          prev.map((p) => [p.name.trim().toLowerCase(), p.id])
-        );
-        bundle.properties.forEach((p) => {
-          const existingId = byId.has(p.id)
-            ? p.id
-            : byName.get(p.name.trim().toLowerCase());
-          if (existingId) {
-            propIdRemap.set(p.id, existingId);
-            byId.set(existingId, { ...p, id: existingId });
-          } else {
-            propIdRemap.set(p.id, p.id);
-            byId.set(p.id, p);
-          }
-        });
-        return Array.from(byId.values());
-      });
-
-      setRooms((prev) => {
-        const map = new Map(prev.map((r) => [r.id, r]));
-        const keyToId = new Map(
-          prev.map((r) => [
-            `${r.propertyId}::${r.period}::${r.roomNumber.trim().toLowerCase()}`,
-            r.id,
-          ])
-        );
-        bundle.rooms.forEach((r) => {
-          const mappedPropId = propIdRemap.get(r.propertyId) || r.propertyId;
-          const naturalKey = `${mappedPropId}::${r.period}::${r.roomNumber
-            .trim()
-            .toLowerCase()}`;
-          const existingId = map.has(r.id) ? r.id : keyToId.get(naturalKey);
-          const finalId = existingId || r.id;
-          map.set(finalId, { ...r, id: finalId, propertyId: mappedPropId });
-          keyToId.set(naturalKey, finalId);
-        });
-        const merged = Array.from(map.values());
-        if (
-          bundle.period &&
-          !merged.some((r) => r.period === period) &&
-          merged.some((r) => r.period === bundle.period)
-        ) {
-          setPeriod(bundle.period);
+      const propById = new Map(properties.map((p) => [p.id, p]));
+      const propByName = new Map(
+        properties.map((p) => [p.name.trim().toLowerCase(), p.id])
+      );
+      const upsertedProps: Property[] = [];
+      bundle.properties.forEach((p) => {
+        const existingId = propById.has(p.id)
+          ? p.id
+          : propByName.get(p.name.trim().toLowerCase());
+        if (existingId) {
+          propIdRemap.set(p.id, existingId);
+          const mergedProp = { ...p, id: existingId };
+          propById.set(existingId, mergedProp);
+          upsertedProps.push(mergedProp);
+        } else {
+          propIdRemap.set(p.id, p.id);
+          propById.set(p.id, p);
+          upsertedProps.push(p);
         }
-        return merged;
       });
+      const nextProps = Array.from(propById.values());
 
-      setDeposits((prev) => {
-        const map = new Map(prev.map((d) => [d.id, d]));
-        bundle.deposits.forEach((d) => {
-          const mappedPropId = propIdRemap.get(d.propertyId) || d.propertyId;
-          map.set(d.id, { ...d, propertyId: mappedPropId });
-        });
-        return Array.from(map.values());
+      const roomMap = new Map(rooms.map((r) => [r.id, r]));
+      const roomKeyToId = new Map(
+        rooms.map((r) => [
+          `${r.propertyId}::${r.period}::${r.roomNumber.trim().toLowerCase()}`,
+          r.id,
+        ])
+      );
+      const upsertedRooms: RoomBill[] = [];
+      bundle.rooms.forEach((r) => {
+        const mappedPropId = propIdRemap.get(r.propertyId) || r.propertyId;
+        const naturalKey = `${mappedPropId}::${r.period}::${r.roomNumber
+          .trim()
+          .toLowerCase()}`;
+        const existingId = roomMap.has(r.id) ? r.id : roomKeyToId.get(naturalKey);
+        const finalId = existingId || r.id;
+        const mergedRoom = { ...r, id: finalId, propertyId: mappedPropId };
+        roomMap.set(finalId, mergedRoom);
+        roomKeyToId.set(naturalKey, finalId);
+        upsertedRooms.push(mergedRoom);
       });
+      const nextRooms = Array.from(roomMap.values());
+
+      const depMap = new Map(deposits.map((d) => [d.id, d]));
+      const upsertedDeposits: DepositRecord[] = [];
+      bundle.deposits.forEach((d) => {
+        const mappedPropId = propIdRemap.get(d.propertyId) || d.propertyId;
+        const mergedDep = { ...d, propertyId: mappedPropId };
+        depMap.set(d.id, mergedDep);
+        upsertedDeposits.push(mergedDep);
+      });
+      const nextDeposits = Array.from(depMap.values());
+
+      const shouldSwitchPeriod =
+        Boolean(bundle.period) &&
+        !nextRooms.some((r) => r.period === period) &&
+        nextRooms.some((r) => r.period === bundle.period);
+      const nextPeriod = shouldSwitchPeriod ? bundle.period : undefined;
+
+      setProperties(nextProps);
+      setRooms(nextRooms);
+      setDeposits(nextDeposits);
+      if (nextPeriod) {
+        setPeriod(nextPeriod);
+      }
+
+      syncCloudWrite(
+        cloudMergeBundle({
+          properties: upsertedProps,
+          rooms: upsertedRooms,
+          deposits: upsertedDeposits,
+          period: nextPeriod,
+        })
+      );
     }
 
     if (navigateToBilling) {
@@ -592,19 +767,29 @@ export default function App() {
       });
     }
 
-    setRooms((prev) => {
-      if (replaceCurrentScope) {
-        const importedPeriodSet = new Set(importedRooms.map((r) => r.period));
-        const importedPropSet = new Set(importedRooms.map((r) => r.propertyId));
+    let upsertedRooms: RoomBill[] = [];
+    let deleteRoomIds: string[] = [];
+
+    if (replaceCurrentScope) {
+      const importedPeriodSet = new Set(importedRooms.map((r) => r.period));
+      const importedPropSet = new Set(importedRooms.map((r) => r.propertyId));
+      deleteRoomIds = rooms
+        .filter(
+          (r) => importedPeriodSet.has(r.period) && importedPropSet.has(r.propertyId)
+        )
+        .map((r) => r.id);
+      upsertedRooms = importedRooms;
+
+      setRooms((prev) => {
         const kept = prev.filter(
           (r) => !(importedPeriodSet.has(r.period) && importedPropSet.has(r.propertyId))
         );
         return [...kept, ...importedRooms];
-      }
-
-      const map = new Map(prev.map((r) => [r.id, r]));
+      });
+    } else {
+      const map = new Map(rooms.map((r) => [r.id, r]));
       const keyToId = new Map(
-        prev.map((r) => [
+        rooms.map((r) => [
           `${r.propertyId}::${r.period}::${r.roomNumber.trim().toLowerCase()}`,
           r.id,
         ])
@@ -614,20 +799,31 @@ export default function App() {
           .trim()
           .toLowerCase()}`;
         const existingId = keyToId.get(naturalKey);
-        if (existingId) {
-          map.set(existingId, { ...r, id: existingId });
-        } else {
-          map.set(r.id, r);
-          keyToId.set(naturalKey, r.id);
-        }
+        const resolved = existingId ? { ...r, id: existingId } : r;
+        map.set(resolved.id, resolved);
+        keyToId.set(naturalKey, resolved.id);
+        upsertedRooms.push(resolved);
       });
-      return Array.from(map.values());
-    });
+      setRooms(Array.from(map.values()));
+    }
 
+    let nextPeriod: string | undefined;
     if (importedPeriods.length > 0 && !importedPeriods.includes(period)) {
       const latestPeriod = importedPeriods[importedPeriods.length - 1];
-      if (latestPeriod) setPeriod(latestPeriod);
+      if (latestPeriod) {
+        nextPeriod = latestPeriod;
+        setPeriod(latestPeriod);
+      }
     }
+
+    syncCloudWrite(
+      cloudImportCsvScope({
+        createdProperties,
+        upsertedRooms,
+        deleteRoomIds,
+        nextPeriod,
+      })
+    );
 
     const importedPropIds = new Set(importedRooms.map((r) => r.propertyId));
     if (
@@ -1276,6 +1472,25 @@ export default function App() {
 
         {/* Workspace Viewport */}
         <main className="flex-1 p-3 sm:p-6 space-y-5 sm:space-y-6">
+          {syncNotice && (
+            <div
+              className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs no-print ${
+                syncNotice.type === 'success'
+                  ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                  : 'border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300'
+              }`}
+            >
+              <span>{syncNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setSyncNotice(null)}
+                className="rounded px-2 py-0.5 font-medium hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+              >
+                ปิด
+              </button>
+            </div>
+          )}
+
           {/* Period & Filter Toolbar (shown on Billing, Receipts, Overview) */}
           {(activeTab === 'billing' || activeTab === 'receipts' || activeTab === 'overview') && (
             <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 sm:px-4 py-3 no-print">
@@ -1284,7 +1499,7 @@ export default function App() {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setPeriod(getPrevPeriod(period))}
+                    onClick={() => handleManagePeriodChange(getPrevPeriod(period))}
                     className="rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                     title="เดือนก่อนหน้า"
                   >
@@ -1300,7 +1515,7 @@ export default function App() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setPeriod(getNextPeriod(period))}
+                    onClick={() => handleManagePeriodChange(getNextPeriod(period))}
                     className="rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                     title="เดือนถัดไป"
                   >

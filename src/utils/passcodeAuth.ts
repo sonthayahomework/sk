@@ -1,4 +1,5 @@
 import { broadcastSyncMessage } from './syncEngine';
+import { CloudPasscodeLock, cloudSavePasscodeLock } from './firestoreSync';
 
 const LOCK_STORAGE_KEY = 'skledger_manage_lock_v1';
 const REMEMBER_STORAGE_KEY = 'skledger_manage_remember_v1';
@@ -109,6 +110,45 @@ function persistRememberState(rememberMe: boolean): void {
   }
 }
 
+export function getStoredPasscodeLock(): CloudPasscodeLock | null {
+  const stored = readStoredLock();
+  if (!stored) return null;
+  return {
+    salt: stored.salt,
+    passcodeHash: stored.passcodeHash,
+    createdAt: stored.createdAt || new Date().toISOString(),
+  };
+}
+
+export function applySyncedPasscodeLock(remoteLock: CloudPasscodeLock): boolean {
+  const current = readStoredLock();
+  if (
+    current &&
+    current.salt === remoteLock.salt &&
+    current.passcodeHash === remoteLock.passcodeHash &&
+    current.createdAt === remoteLock.createdAt
+  ) {
+    return false;
+  }
+
+  try {
+    const nextRecord: StoredPasscodeLock = {
+      salt: remoteLock.salt,
+      passcodeHash: remoteLock.passcodeHash,
+      createdAt: remoteLock.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(nextRecord));
+    if (current && current.passcodeHash !== remoteLock.passcodeHash) {
+      localStorage.removeItem(REMEMBER_STORAGE_KEY);
+    }
+    broadcastSyncMessage('AUTH_UPDATED');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function hasConfiguredPasscode(): boolean {
   return Boolean(readStoredLock());
 }
@@ -165,6 +205,13 @@ export async function setupPasscode(
     localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(record));
     persistRememberState(rememberMe);
     broadcastSyncMessage('AUTH_UPDATED');
+    void cloudSavePasscodeLock({
+      salt: record.salt,
+      passcodeHash: record.passcodeHash,
+      createdAt: record.createdAt,
+    }).catch(() => {
+      // Cloud sync errors are logged in firestoreSync
+    });
     return { ok: true };
   } catch (err) {
     return {
@@ -265,6 +312,13 @@ export async function changePasscode(
     localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(updated));
     persistRememberState(rememberMe);
     broadcastSyncMessage('AUTH_UPDATED');
+    void cloudSavePasscodeLock({
+      salt: updated.salt,
+      passcodeHash: updated.passcodeHash,
+      createdAt: updated.createdAt,
+    }).catch(() => {
+      // Cloud sync errors are logged in firestoreSync
+    });
     return { ok: true };
   } catch (err) {
     return {

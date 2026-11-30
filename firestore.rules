@@ -1,0 +1,247 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidPeriod(val) {
+      return val is string && val.size() == 7 && val.matches('^\\d{4}-\\d{2}$');
+    }
+
+    function isValidMoney(val) {
+      return val is number && val >= 0 && val <= 100000000;
+    }
+
+    function ledgerExists(ledgerId) {
+      return exists(/databases/$(database)/documents/ledgers/$(ledgerId));
+    }
+
+    function ledgerExistsAfter(ledgerId) {
+      return existsAfter(/databases/$(database)/documents/ledgers/$(ledgerId));
+    }
+
+    function isValidLedger(data, ledgerId) {
+      return data.keys().hasAll(['ledgerId', 'period', 'updatedAt'])
+        && data.keys().hasOnly(['ledgerId', 'period', 'updatedAt'])
+        && data.ledgerId == ledgerId
+        && isValidId(data.ledgerId)
+        && isValidPeriod(data.period)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPasscodeLock(data) {
+      return data.keys().hasAll(['salt', 'passcodeHash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['salt', 'passcodeHash', 'createdAt', 'updatedAt'])
+        && data.salt is string
+        && data.salt.size() == 32
+        && data.salt.matches('^[0-9a-fA-F]+$')
+        && data.passcodeHash is string
+        && data.passcodeHash.size() == 64
+        && data.passcodeHash.matches('^[0-9a-fA-F]+$')
+        && isNonEmptyStr(data.createdAt, 64)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidProperty(data, propertyId) {
+      return data.keys().hasAll([
+          'id', 'name', 'address', 'phone', 'bankInfo', 'receiverName',
+          'defaultElecRate', 'defaultWaterRate', 'defaultWaterType',
+          'defaultWaterMinFee', 'receiptPrefix', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'address', 'phone', 'taxId', 'bankInfo', 'receiverName',
+          'defaultElecRate', 'defaultElecType', 'defaultWaterRate', 'defaultWaterType',
+          'defaultWaterMinFee', 'receiptPrefix', 'updatedAt'
+        ])
+        && data.id == propertyId
+        && isValidId(data.id)
+        && isNonEmptyStr(data.name, 160)
+        && isBoundedStr(data.address, 400)
+        && isBoundedStr(data.phone, 64)
+        && (!('taxId' in data) || isBoundedStr(data.taxId, 32))
+        && isBoundedStr(data.bankInfo, 400)
+        && isBoundedStr(data.receiverName, 160)
+        && isValidMoney(data.defaultElecRate)
+        && (!('defaultElecType' in data) || data.defaultElecType in ['รายหน่วย', 'เหมาจ่าย'])
+        && isValidMoney(data.defaultWaterRate)
+        && data.defaultWaterType in ['รายหน่วย', 'เหมาจ่าย', 'ขั้นต่ำ']
+        && isValidMoney(data.defaultWaterMinFee)
+        && isBoundedStr(data.receiptPrefix, 16)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoomBill(data, roomId) {
+      return data.keys().hasAll([
+          'id', 'propertyId', 'period', 'roomNumber', 'tenantName',
+          'rent', 'elecPrev', 'elecCurr', 'elecRate',
+          'waterPrev', 'waterCurr', 'waterRate', 'waterType',
+          'otherFees', 'paymentStatus', 'receiptNumber', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'propertyId', 'period', 'roomNumber', 'tenantName', 'tenantPhone',
+          'rent', 'elecPrev', 'elecCurr', 'elecRate', 'elecType',
+          'waterPrev', 'waterCurr', 'waterRate', 'waterType', 'waterMinFee',
+          'otherFees', 'otherFeesNote', 'paymentStatus', 'paidAt',
+          'paymentMethod', 'receiptNumber', 'dueDate', 'updatedAt'
+        ])
+        && data.id == roomId
+        && isValidId(data.id)
+        && isValidId(data.propertyId)
+        && isValidPeriod(data.period)
+        && isNonEmptyStr(data.roomNumber, 40)
+        && isNonEmptyStr(data.tenantName, 160)
+        && (!('tenantPhone' in data) || isBoundedStr(data.tenantPhone, 64))
+        && isValidMoney(data.rent)
+        && isValidMoney(data.elecPrev)
+        && isValidMoney(data.elecCurr)
+        && isValidMoney(data.elecRate)
+        && (!('elecType' in data) || data.elecType in ['รายหน่วย', 'เหมาจ่าย'])
+        && isValidMoney(data.waterPrev)
+        && isValidMoney(data.waterCurr)
+        && isValidMoney(data.waterRate)
+        && data.waterType in ['รายหน่วย', 'เหมาจ่าย', 'ขั้นต่ำ']
+        && (!('waterMinFee' in data) || isValidMoney(data.waterMinFee))
+        && isValidMoney(data.otherFees)
+        && (!('otherFeesNote' in data) || isBoundedStr(data.otherFeesNote, 300))
+        && data.paymentStatus in ['ยังไม่ชำระ', 'ชำระแล้ว', 'ค้างชำระ']
+        && (!('paidAt' in data) || isBoundedStr(data.paidAt, 32))
+        && (!('paymentMethod' in data) || isBoundedStr(data.paymentMethod, 64))
+        && isBoundedStr(data.receiptNumber, 64)
+        && (!('dueDate' in data) || isBoundedStr(data.dueDate, 32))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDepositRecord(data, depositId) {
+      return data.keys().hasAll([
+          'id', 'propertyId', 'roomNumber', 'tenantName',
+          'depositAmount', 'advanceRent', 'depositDate',
+          'status', 'deductionAmount', 'refundedAmount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'propertyId', 'roomNumber', 'tenantName', 'tenantPhone',
+          'depositAmount', 'advanceRent', 'depositDate', 'status',
+          'deductionAmount', 'refundedAmount', 'settledDate', 'note', 'updatedAt'
+        ])
+        && data.id == depositId
+        && isValidId(data.id)
+        && isValidId(data.propertyId)
+        && isNonEmptyStr(data.roomNumber, 40)
+        && isNonEmptyStr(data.tenantName, 160)
+        && (!('tenantPhone' in data) || isBoundedStr(data.tenantPhone, 64))
+        && isValidMoney(data.depositAmount)
+        && isValidMoney(data.advanceRent)
+        && isBoundedStr(data.depositDate, 32)
+        && data.status in ['ถือครองอยู่', 'คืนมัดจำแล้ว', 'หักค้างชำระ/ซ่อมแซม']
+        && isValidMoney(data.deductionAmount)
+        && isValidMoney(data.refundedAmount)
+        && (!('settledDate' in data) || isBoundedStr(data.settledDate, 32))
+        && (!('note' in data) || isBoundedStr(data.note, 400))
+        && data.updatedAt == request.time;
+    }
+
+    // Connection health check endpoint
+    match /test/connection {
+      allow get: if request.time != null;
+    }
+
+    // Shared dormitory ledger workspace
+    match /ledgers/{ledgerId} {
+      allow get: if isValidId(ledgerId);
+      allow list: if false;
+      allow create: if isValidId(ledgerId) && isValidLedger(incoming(), ledgerId);
+      allow update: if isValidId(ledgerId)
+        && isValidLedger(incoming(), ledgerId)
+        && incoming().ledgerId == existing().ledgerId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['period', 'updatedAt']);
+      allow delete: if false;
+
+      match /config/lock {
+        allow get: if isValidId(ledgerId) && ledgerExists(ledgerId);
+        allow list: if false;
+        allow create: if isValidId(ledgerId)
+          && ledgerExistsAfter(ledgerId)
+          && !exists(/databases/$(database)/documents/ledgers/$(ledgerId)/config/lock)
+          && isValidPasscodeLock(incoming());
+        allow update: if isValidId(ledgerId)
+          && ledgerExists(ledgerId)
+          && isValidPasscodeLock(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'passcodeHash', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /properties/{propertyId} {
+        allow get: if isValidId(ledgerId) && isValidId(propertyId) && ledgerExists(ledgerId);
+        allow list: if isValidId(ledgerId) && resource.data.id is string;
+        allow create: if isValidId(ledgerId) && isValidId(propertyId) && ledgerExistsAfter(ledgerId)
+          && isValidProperty(incoming(), propertyId);
+        allow update: if isValidId(ledgerId) && isValidId(propertyId) && ledgerExists(ledgerId)
+          && isValidProperty(incoming(), propertyId)
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'address', 'phone', 'taxId', 'bankInfo', 'receiverName',
+            'defaultElecRate', 'defaultElecType', 'defaultWaterRate', 'defaultWaterType',
+            'defaultWaterMinFee', 'receiptPrefix', 'updatedAt'
+          ]);
+        allow delete: if isValidId(ledgerId) && isValidId(propertyId) && ledgerExists(ledgerId);
+      }
+
+      match /rooms/{roomId} {
+        allow get: if isValidId(ledgerId) && isValidId(roomId) && ledgerExists(ledgerId);
+        allow list: if isValidId(ledgerId) && resource.data.propertyId is string;
+        allow create: if isValidId(ledgerId) && isValidId(roomId) && ledgerExistsAfter(ledgerId)
+          && isValidRoomBill(incoming(), roomId);
+        allow update: if isValidId(ledgerId) && isValidId(roomId) && ledgerExists(ledgerId)
+          && isValidRoomBill(incoming(), roomId)
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'propertyId', 'period', 'roomNumber', 'tenantName', 'tenantPhone',
+            'rent', 'elecPrev', 'elecCurr', 'elecRate', 'elecType',
+            'waterPrev', 'waterCurr', 'waterRate', 'waterType', 'waterMinFee',
+            'otherFees', 'otherFeesNote', 'paymentStatus', 'paidAt',
+            'paymentMethod', 'receiptNumber', 'dueDate', 'updatedAt'
+          ]);
+        allow delete: if isValidId(ledgerId) && isValidId(roomId) && ledgerExists(ledgerId);
+      }
+
+      match /deposits/{depositId} {
+        allow get: if isValidId(ledgerId) && isValidId(depositId) && ledgerExists(ledgerId);
+        allow list: if isValidId(ledgerId) && resource.data.propertyId is string;
+        allow create: if isValidId(ledgerId) && isValidId(depositId) && ledgerExistsAfter(ledgerId)
+          && isValidDepositRecord(incoming(), depositId);
+        allow update: if isValidId(ledgerId) && isValidId(depositId) && ledgerExists(ledgerId)
+          && isValidDepositRecord(incoming(), depositId)
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'propertyId', 'roomNumber', 'tenantName', 'tenantPhone',
+            'depositAmount', 'advanceRent', 'depositDate', 'status',
+            'deductionAmount', 'refundedAmount', 'settledDate', 'note', 'updatedAt'
+          ]);
+        allow delete: if isValidId(ledgerId) && isValidId(depositId) && ledgerExists(ledgerId);
+      }
+    }
+  }
+}

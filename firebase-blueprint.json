@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "Ledger": {
+      "title": "Ledger",
+      "description": "Shared dormitory ledger state including active billing period and sync revision timestamp.",
+      "type": "object",
+      "properties": {
+        "ledgerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "period": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}$",
+          "maxLength": 7
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ledgerId", "period", "updatedAt"]
+    },
+    "PasscodeLock": {
+      "title": "PasscodeLock",
+      "description": "Salted PBKDF2-SHA256 passcode verifier synced across management devices.",
+      "type": "object",
+      "properties": {
+        "salt": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 32,
+          "pattern": "^[0-9a-fA-F]+$"
+        },
+        "passcodeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-fA-F]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["salt", "passcodeHash", "createdAt", "updatedAt"]
+    },
+    "Property": {
+      "title": "Property",
+      "description": "Dormitory building profile and default utility billing settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 400 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "taxId": { "type": "string", "maxLength": 32 },
+        "bankInfo": { "type": "string", "maxLength": 400 },
+        "receiverName": { "type": "string", "maxLength": 160 },
+        "defaultElecRate": { "type": "number" },
+        "defaultElecType": { "type": "string", "enum": ["รายหน่วย", "เหมาจ่าย"] },
+        "defaultWaterRate": { "type": "number" },
+        "defaultWaterType": { "type": "string", "enum": ["รายหน่วย", "เหมาจ่าย", "ขั้นต่ำ"] },
+        "defaultWaterMinFee": { "type": "number" },
+        "receiptPrefix": { "type": "string", "maxLength": 16 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "address",
+        "phone",
+        "bankInfo",
+        "receiverName",
+        "defaultElecRate",
+        "defaultWaterRate",
+        "defaultWaterType",
+        "defaultWaterMinFee",
+        "receiptPrefix",
+        "updatedAt"
+      ]
+    },
+    "RoomBill": {
+      "title": "RoomBill",
+      "description": "Monthly utility meter reading and rent invoice for a single room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "period": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "roomNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "tenantName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "tenantPhone": { "type": "string", "maxLength": 64 },
+        "rent": { "type": "number" },
+        "elecPrev": { "type": "number" },
+        "elecCurr": { "type": "number" },
+        "elecRate": { "type": "number" },
+        "elecType": { "type": "string", "enum": ["รายหน่วย", "เหมาจ่าย"] },
+        "waterPrev": { "type": "number" },
+        "waterCurr": { "type": "number" },
+        "waterRate": { "type": "number" },
+        "waterType": { "type": "string", "enum": ["รายหน่วย", "เหมาจ่าย", "ขั้นต่ำ"] },
+        "waterMinFee": { "type": "number" },
+        "otherFees": { "type": "number" },
+        "otherFeesNote": { "type": "string", "maxLength": 300 },
+        "paymentStatus": { "type": "string", "enum": ["ยังไม่ชำระ", "ชำระแล้ว", "ค้างชำระ"] },
+        "paidAt": { "type": "string", "maxLength": 32 },
+        "paymentMethod": { "type": "string", "maxLength": 64 },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "propertyId",
+        "period",
+        "roomNumber",
+        "tenantName",
+        "rent",
+        "elecPrev",
+        "elecCurr",
+        "elecRate",
+        "waterPrev",
+        "waterCurr",
+        "waterRate",
+        "waterType",
+        "otherFees",
+        "paymentStatus",
+        "receiptNumber",
+        "updatedAt"
+      ]
+    },
+    "DepositRecord": {
+      "title": "DepositRecord",
+      "description": "Tenant security deposit and advance rent ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "tenantName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "tenantPhone": { "type": "string", "maxLength": 64 },
+        "depositAmount": { "type": "number" },
+        "advanceRent": { "type": "number" },
+        "depositDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["ถือครองอยู่", "คืนมัดจำแล้ว", "หักค้างชำระ/ซ่อมแซม"] },
+        "deductionAmount": { "type": "number" },
+        "refundedAmount": { "type": "number" },
+        "settledDate": { "type": "string", "maxLength": 32 },
+        "note": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "propertyId",
+        "roomNumber",
+        "tenantName",
+        "depositAmount",
+        "advanceRent",
+        "depositDate",
+        "status",
+        "deductionAmount",
+        "refundedAmount",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/ledgers/{ledgerId}": {
+      "schema": { "$ref": "#/entities/Ledger" },
+      "description": "Shared dormitory ledger document tracking current active period."
+    },
+    "/ledgers/{ledgerId}/config/lock": {
+      "schema": { "$ref": "#/entities/PasscodeLock" },
+      "description": "Salted PBKDF2-SHA256 passcode verifier for management access."
+    },
+    "/ledgers/{ledgerId}/properties/{propertyId}": {
+      "schema": { "$ref": "#/entities/Property" },
+      "description": "Dormitory properties under the ledger."
+    },
+    "/ledgers/{ledgerId}/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/RoomBill" },
+      "description": "Monthly room bills under the ledger."
+    },
+    "/ledgers/{ledgerId}/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/DepositRecord" },
+      "description": "Security deposit records under the ledger."
+    }
+  }
+}

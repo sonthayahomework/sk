@@ -10,6 +10,7 @@ import {
   WaterBillingType,
 } from '../types/dorm';
 import { computeRoomBill, generateReceiptNumber } from './calculations';
+import { toSafeDocId } from './idUtils';
 
 export const EXPORT_HEADERS = [
   'หอพัก',
@@ -149,96 +150,137 @@ export function parseBackupJsonText(rawText: string): BackupBundle {
     );
   }
 
+  const propIdMap = new Map<string, string>();
+  const usedPropIds = new Set<string>();
   const properties: Property[] = obj.properties
     .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
-    .map((p, idx) => ({
-      id: typeof p.id === 'string' && p.id ? p.id : `prop-${Date.now()}-${idx}`,
-      name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : `หอพัก ${idx + 1}`,
-      address: typeof p.address === 'string' ? p.address : '-',
-      phone: typeof p.phone === 'string' ? p.phone : '-',
-      taxId: typeof p.taxId === 'string' && p.taxId ? p.taxId : undefined,
-      bankInfo:
-        typeof p.bankInfo === 'string' && p.bankInfo
-          ? p.bankInfo
-          : 'ติดต่อสำนักงานหอพักเพื่อชำระเงิน',
-      receiverName:
-        typeof p.receiverName === 'string' && p.receiverName
-          ? p.receiverName
-          : 'ผู้จัดการหอพัก',
-      defaultElecRate: Number(p.defaultElecRate) || 7,
-      defaultElecType:
-        p.defaultElecType === ElecBillingType.FLAT_RATE
-          ? ElecBillingType.FLAT_RATE
-          : ElecBillingType.PER_UNIT,
-      defaultWaterRate: Number(p.defaultWaterRate) || 18,
-      defaultWaterType:
-        p.defaultWaterType === WaterBillingType.FLAT_RATE
-          ? WaterBillingType.FLAT_RATE
-          : p.defaultWaterType === WaterBillingType.MINIMUM
-          ? WaterBillingType.MINIMUM
-          : WaterBillingType.PER_UNIT,
-      defaultWaterMinFee: Number(p.defaultWaterMinFee) || 100,
-      receiptPrefix:
-        typeof p.receiptPrefix === 'string' && p.receiptPrefix
-          ? p.receiptPrefix
-          : `SK${idx + 1}`,
-    }));
+    .map((p, idx) => {
+      const rawId =
+        typeof p.id === 'string' && p.id.trim()
+          ? p.id.trim()
+          : `prop-${Date.now()}-${idx}`;
+      let safeId = toSafeDocId(rawId, `prop-${idx + 1}`);
+      if (usedPropIds.has(safeId)) {
+        safeId = toSafeDocId(`${safeId}-${idx + 1}`, 'prop');
+      }
+      usedPropIds.add(safeId);
+      propIdMap.set(rawId, safeId);
+      propIdMap.set(safeId, safeId);
 
+      return {
+        id: safeId,
+        name:
+          typeof p.name === 'string' && p.name.trim()
+            ? p.name.trim()
+            : `หอพัก ${idx + 1}`,
+        address: typeof p.address === 'string' ? p.address : '-',
+        phone: typeof p.phone === 'string' ? p.phone : '-',
+        taxId: typeof p.taxId === 'string' && p.taxId ? p.taxId : undefined,
+        bankInfo:
+          typeof p.bankInfo === 'string' && p.bankInfo
+            ? p.bankInfo
+            : 'ติดต่อสำนักงานหอพักเพื่อชำระเงิน',
+        receiverName:
+          typeof p.receiverName === 'string' && p.receiverName
+            ? p.receiverName
+            : 'ผู้จัดการหอพัก',
+        defaultElecRate: Math.max(0, Number(p.defaultElecRate) || 7),
+        defaultElecType:
+          p.defaultElecType === ElecBillingType.FLAT_RATE
+            ? ElecBillingType.FLAT_RATE
+            : ElecBillingType.PER_UNIT,
+        defaultWaterRate: Math.max(0, Number(p.defaultWaterRate) || 18),
+        defaultWaterType:
+          p.defaultWaterType === WaterBillingType.FLAT_RATE
+            ? WaterBillingType.FLAT_RATE
+            : p.defaultWaterType === WaterBillingType.MINIMUM
+            ? WaterBillingType.MINIMUM
+            : WaterBillingType.PER_UNIT,
+        defaultWaterMinFee: Math.max(0, Number(p.defaultWaterMinFee) || 100),
+        receiptPrefix:
+          typeof p.receiptPrefix === 'string' && p.receiptPrefix
+            ? p.receiptPrefix
+            : `SK${idx + 1}`,
+      };
+    });
+
+  const usedRoomIds = new Set<string>();
   const rooms: RoomBill[] = obj.rooms
     .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
-    .map((r, idx) => ({
-      id: typeof r.id === 'string' && r.id ? r.id : `room-${Date.now()}-${idx}`,
-      propertyId:
-        typeof r.propertyId === 'string' && r.propertyId
-          ? r.propertyId
-          : properties[0]?.id || 'prop-1',
-      period:
-        typeof r.period === 'string' && /^\d{4}-\d{2}$/.test(r.period)
-          ? r.period
-          : new Date().toISOString().slice(0, 7),
-      roomNumber:
-        typeof r.roomNumber === 'string' && r.roomNumber ? r.roomNumber : `R-${idx + 1}`,
-      tenantName:
-        typeof r.tenantName === 'string' && r.tenantName
-          ? r.tenantName
-          : 'ไม่ระบุชื่อผู้เช่า',
-      tenantPhone: typeof r.tenantPhone === 'string' ? r.tenantPhone : undefined,
-      rent: Number(r.rent) || 0,
-      elecPrev: Number(r.elecPrev) || 0,
-      elecCurr: Number(r.elecCurr) || 0,
-      elecRate: Number(r.elecRate) || 0,
-      elecType:
-        r.elecType === ElecBillingType.FLAT_RATE
-          ? ElecBillingType.FLAT_RATE
-          : ElecBillingType.PER_UNIT,
-      waterPrev: Number(r.waterPrev) || 0,
-      waterCurr: Number(r.waterCurr) || 0,
-      waterRate: Number(r.waterRate) || 0,
-      waterType:
-        r.waterType === WaterBillingType.FLAT_RATE
-          ? WaterBillingType.FLAT_RATE
-          : r.waterType === WaterBillingType.MINIMUM
-          ? WaterBillingType.MINIMUM
-          : WaterBillingType.PER_UNIT,
-      waterMinFee: Number(r.waterMinFee) || 100,
-      otherFees: Number(r.otherFees) || 0,
-      otherFeesNote:
-        typeof r.otherFeesNote === 'string' ? r.otherFeesNote : undefined,
-      paymentStatus:
-        r.paymentStatus === PaymentStatus.PAID
-          ? PaymentStatus.PAID
-          : r.paymentStatus === PaymentStatus.OVERDUE
-          ? PaymentStatus.OVERDUE
-          : PaymentStatus.UNPAID,
-      paidAt: typeof r.paidAt === 'string' ? r.paidAt : undefined,
-      paymentMethod:
-        typeof r.paymentMethod === 'string' ? r.paymentMethod : undefined,
-      receiptNumber:
-        typeof r.receiptNumber === 'string' && r.receiptNumber
-          ? r.receiptNumber
-          : `SK-${idx + 1}`,
-      dueDate: typeof r.dueDate === 'string' ? r.dueDate : undefined,
-    }));
+    .map((r, idx) => {
+      const rawRoomId =
+        typeof r.id === 'string' && r.id.trim()
+          ? r.id.trim()
+          : `room-${Date.now()}-${idx}`;
+      let safeRoomId = toSafeDocId(rawRoomId, `room-${idx + 1}`);
+      if (usedRoomIds.has(safeRoomId)) {
+        safeRoomId = toSafeDocId(`${safeRoomId}-${idx + 1}`, 'room');
+      }
+      usedRoomIds.add(safeRoomId);
+
+      const rawPropRef =
+        typeof r.propertyId === 'string' && r.propertyId.trim()
+          ? r.propertyId.trim()
+          : '';
+      const mappedPropId =
+        propIdMap.get(rawPropRef) ||
+        (rawPropRef ? toSafeDocId(rawPropRef, 'prop') : '') ||
+        properties[0]?.id ||
+        'prop-1';
+
+      return {
+        id: safeRoomId,
+        propertyId: mappedPropId,
+        period:
+          typeof r.period === 'string' && /^\d{4}-\d{2}$/.test(r.period)
+            ? r.period
+            : new Date().toISOString().slice(0, 7),
+        roomNumber:
+          typeof r.roomNumber === 'string' && r.roomNumber.trim()
+            ? r.roomNumber.trim()
+            : `R-${idx + 1}`,
+        tenantName:
+          typeof r.tenantName === 'string' && r.tenantName.trim()
+            ? r.tenantName.trim()
+            : 'ไม่ระบุชื่อผู้เช่า',
+        tenantPhone: typeof r.tenantPhone === 'string' ? r.tenantPhone : undefined,
+        rent: Math.max(0, Number(r.rent) || 0),
+        elecPrev: Math.max(0, Number(r.elecPrev) || 0),
+        elecCurr: Math.max(0, Number(r.elecCurr) || 0),
+        elecRate: Math.max(0, Number(r.elecRate) || 0),
+        elecType:
+          r.elecType === ElecBillingType.FLAT_RATE
+            ? ElecBillingType.FLAT_RATE
+            : ElecBillingType.PER_UNIT,
+        waterPrev: Math.max(0, Number(r.waterPrev) || 0),
+        waterCurr: Math.max(0, Number(r.waterCurr) || 0),
+        waterRate: Math.max(0, Number(r.waterRate) || 0),
+        waterType:
+          r.waterType === WaterBillingType.FLAT_RATE
+            ? WaterBillingType.FLAT_RATE
+            : r.waterType === WaterBillingType.MINIMUM
+            ? WaterBillingType.MINIMUM
+            : WaterBillingType.PER_UNIT,
+        waterMinFee: Math.max(0, Number(r.waterMinFee) || 100),
+        otherFees: Math.max(0, Number(r.otherFees) || 0),
+        otherFeesNote:
+          typeof r.otherFeesNote === 'string' ? r.otherFeesNote : undefined,
+        paymentStatus:
+          r.paymentStatus === PaymentStatus.PAID
+            ? PaymentStatus.PAID
+            : r.paymentStatus === PaymentStatus.OVERDUE
+            ? PaymentStatus.OVERDUE
+            : PaymentStatus.UNPAID,
+        paidAt: typeof r.paidAt === 'string' ? r.paidAt : undefined,
+        paymentMethod:
+          typeof r.paymentMethod === 'string' ? r.paymentMethod : undefined,
+        receiptNumber:
+          typeof r.receiptNumber === 'string' && r.receiptNumber
+            ? r.receiptNumber
+            : `SK-${idx + 1}`,
+        dueDate: typeof r.dueDate === 'string' ? r.dueDate : undefined,
+      };
+    });
 
   const validPropertyIds = new Set(properties.map((p) => p.id));
   const normalizedRooms: RoomBill[] = rooms.map((r) => ({
@@ -248,6 +290,7 @@ export function parseBackupJsonText(rawText: string): BackupBundle {
       : properties[0]?.id || r.propertyId,
   }));
 
+  const usedDepositIds = new Set<string>();
   const deposits: DepositRecord[] = Array.isArray(obj.deposits)
     ? obj.deposits
         .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
@@ -259,16 +302,26 @@ export function parseBackupJsonText(rawText: string): BackupBundle {
               : rawStatus === DepositStatus.DEDUCTED
               ? DepositStatus.DEDUCTED
               : DepositStatus.HELD;
+          const rawPropRef =
+            typeof d.propertyId === 'string' ? d.propertyId.trim() : '';
+          const mappedProp = propIdMap.get(rawPropRef) || rawPropRef;
           const rawPropId =
-            typeof d.propertyId === 'string' && validPropertyIds.has(d.propertyId)
-              ? d.propertyId
+            mappedProp && validPropertyIds.has(mappedProp)
+              ? mappedProp
               : properties[0]?.id || 'prop-1';
 
+          const rawDepId =
+            typeof d.id === 'string' && d.id.trim()
+              ? d.id.trim()
+              : `dep-${Date.now()}-${idx}`;
+          let safeDepId = toSafeDocId(rawDepId, `dep-${idx + 1}`);
+          if (usedDepositIds.has(safeDepId)) {
+            safeDepId = toSafeDocId(`${safeDepId}-${idx + 1}`, 'dep');
+          }
+          usedDepositIds.add(safeDepId);
+
           return {
-            id:
-              typeof d.id === 'string' && d.id
-                ? d.id
-                : `dep-${Date.now()}-${idx}`,
+            id: safeDepId,
             propertyId: rawPropId,
             roomNumber:
               typeof d.roomNumber === 'string' && d.roomNumber.trim()
@@ -655,7 +708,7 @@ export function csvRowsToSyncResult(
     if (!matchedProp && propNameRaw) {
       const nextIndex = workingProperties.length + 1;
       const newProp: Property = {
-        id: `prop-csv-${Date.now()}-${createdProperties.length + 1}`,
+        id: toSafeDocId(`prop-csv-${Date.now()}-${createdProperties.length + 1}`, 'prop'),
         name: propNameRaw,
         address: fallbackProperty.address || '-',
         phone: fallbackProperty.phone || '-',
@@ -664,7 +717,7 @@ export function csvRowsToSyncResult(
         receiverName: fallbackProperty.receiverName || 'ผู้จัดการหอพัก',
         defaultElecRate:
           idxElecRate >= 0
-            ? toNum(row[idxElecRate], fallbackProperty.defaultElecRate)
+            ? Math.max(0, toNum(row[idxElecRate], fallbackProperty.defaultElecRate))
             : fallbackProperty.defaultElecRate,
         defaultElecType:
           idxElecType >= 0
@@ -672,7 +725,7 @@ export function csvRowsToSyncResult(
             : fallbackProperty.defaultElecType || ElecBillingType.PER_UNIT,
         defaultWaterRate:
           idxWaterRate >= 0
-            ? toNum(row[idxWaterRate], fallbackProperty.defaultWaterRate)
+            ? Math.max(0, toNum(row[idxWaterRate], fallbackProperty.defaultWaterRate))
             : fallbackProperty.defaultWaterRate,
         defaultWaterType:
           idxWaterType >= 0
@@ -696,15 +749,15 @@ export function csvRowsToSyncResult(
       (idxReceipt >= 0 ? String(row[idxReceipt] || '').trim() : '') ||
       generateReceiptNumber(matchedProp.receiptPrefix, period, roomNumber);
 
-    const elecPrev = idxElecPrev >= 0 ? toNum(row[idxElecPrev], 0) : 0;
-    const elecCurr = idxElecCurr >= 0 ? toNum(row[idxElecCurr], 0) : 0;
+    const elecPrev = idxElecPrev >= 0 ? Math.max(0, toNum(row[idxElecPrev], 0)) : 0;
+    const elecCurr = idxElecCurr >= 0 ? Math.max(0, toNum(row[idxElecCurr], 0)) : 0;
     let elecType =
       idxElecType >= 0
         ? parseElecType(row[idxElecType])
         : matchedProp.defaultElecType || ElecBillingType.PER_UNIT;
     let elecRate =
       idxElecRate >= 0
-        ? toNum(row[idxElecRate], matchedProp.defaultElecRate)
+        ? Math.max(0, toNum(row[idxElecRate], matchedProp.defaultElecRate))
         : matchedProp.defaultElecRate;
     const elecTotalCell = idxElecTotal >= 0 ? toNum(row[idxElecTotal], -1) : -1;
 
@@ -718,15 +771,15 @@ export function csvRowsToSyncResult(
       elecRate = elecTotalCell;
     }
 
-    const waterPrev = idxWaterPrev >= 0 ? toNum(row[idxWaterPrev], 0) : 0;
-    const waterCurr = idxWaterCurr >= 0 ? toNum(row[idxWaterCurr], 0) : 0;
+    const waterPrev = idxWaterPrev >= 0 ? Math.max(0, toNum(row[idxWaterPrev], 0)) : 0;
+    const waterCurr = idxWaterCurr >= 0 ? Math.max(0, toNum(row[idxWaterCurr], 0)) : 0;
     let waterType =
       idxWaterType >= 0
         ? parseWaterType(row[idxWaterType])
         : matchedProp.defaultWaterType;
     let waterRate =
       idxWaterRate >= 0
-        ? toNum(row[idxWaterRate], matchedProp.defaultWaterRate)
+        ? Math.max(0, toNum(row[idxWaterRate], matchedProp.defaultWaterRate))
         : matchedProp.defaultWaterRate;
     const waterTotalCell =
       idxWaterTotal >= 0 ? toNum(row[idxWaterTotal], -1) : -1;
@@ -742,12 +795,15 @@ export function csvRowsToSyncResult(
     }
 
     rooms.push({
-      id: `csv-${matchedProp.id}-${period}-${roomNumber}-${Date.now()}-${i}`,
-      propertyId: matchedProp.id,
+      id: toSafeDocId(
+        `csv-${matchedProp.id}-${period}-${roomNumber}-${Date.now()}-${i}`,
+        'csv'
+      ),
+      propertyId: toSafeDocId(matchedProp.id, 'prop'),
       period,
       roomNumber,
       tenantName: rawTenant || 'ไม่ระบุชื่อผู้เช่า',
-      rent: idxRent >= 0 ? toNum(row[idxRent], 0) : 0,
+      rent: idxRent >= 0 ? Math.max(0, toNum(row[idxRent], 0)) : 0,
       elecPrev,
       elecCurr,
       elecRate,
