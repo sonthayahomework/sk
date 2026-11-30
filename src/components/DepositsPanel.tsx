@@ -624,8 +624,12 @@ export const DepositsPanel: React.FC<DepositsPanelProps> = ({
                   <input
                     type="number"
                     min={0}
-                    value={depositAmount}
-                    onChange={(e) => setDepositAmount(Number(e.target.value))}
+                    value={depositAmount === 0 ? '' : depositAmount}
+                    onChange={(e) =>
+                      setDepositAmount(
+                        e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                      )
+                    }
                     className={`${inputCls} font-mono-num`}
                   />
                 </div>
@@ -636,8 +640,12 @@ export const DepositsPanel: React.FC<DepositsPanelProps> = ({
                   <input
                     type="number"
                     min={0}
-                    value={advanceRent}
-                    onChange={(e) => setAdvanceRent(Number(e.target.value))}
+                    value={advanceRent === 0 ? '' : advanceRent}
+                    onChange={(e) =>
+                      setAdvanceRent(
+                        e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                      )
+                    }
                     className={`${inputCls} font-mono-num`}
                   />
                 </div>
@@ -687,8 +695,12 @@ export const DepositsPanel: React.FC<DepositsPanelProps> = ({
                     <input
                       type="number"
                       min={0}
-                      value={deductionAmount}
-                      onChange={(e) => setDeductionAmount(Number(e.target.value))}
+                      value={deductionAmount === 0 ? '' : deductionAmount}
+                      onChange={(e) =>
+                        setDeductionAmount(
+                          e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                        )
+                      }
                       className={`${inputCls} font-mono-num`}
                     />
                   </div>

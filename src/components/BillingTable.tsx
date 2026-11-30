@@ -110,6 +110,8 @@ export const BillingTable: React.FC<BillingTableProps> = ({
     });
   };
 
+  const numInputVal = (val: number): number | '' => (val === 0 ? '' : val);
+
   const handleNumChange = (
     roomId: string,
     field: keyof RoomBill,
@@ -304,7 +306,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                     type="number"
                     min={0}
                     step="1"
-                    value={room.rent}
+                    value={numInputVal(room.rent)}
                     onChange={(e) => handleNumChange(room.id, 'rent', e.target.value)}
                     className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-right font-mono-num text-xs text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
                   />
@@ -356,7 +358,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                       type="number"
                       min={0}
                       step="1"
-                      value={room.elecRate}
+                      value={numInputVal(room.elecRate)}
                       onChange={(e) =>
                         handleNumChange(room.id, 'elecRate', e.target.value)
                       }
@@ -372,7 +374,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                       <input
                         type="number"
                         min={0}
-                        value={room.elecPrev}
+                        value={numInputVal(room.elecPrev)}
                         onChange={(e) =>
                           handleNumChange(room.id, 'elecPrev', e.target.value)
                         }
@@ -386,7 +388,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                       <input
                         type="number"
                         min={0}
-                        value={room.elecCurr}
+                        value={numInputVal(room.elecCurr)}
                         onChange={(e) =>
                           handleNumChange(room.id, 'elecCurr', e.target.value)
                         }
@@ -405,7 +407,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                         type="number"
                         min={0}
                         step="0.5"
-                        value={room.elecRate}
+                        value={numInputVal(room.elecRate)}
                         onChange={(e) =>
                           handleNumChange(room.id, 'elecRate', e.target.value)
                         }
@@ -462,7 +464,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                       type="number"
                       min={0}
                       step="1"
-                      value={room.waterRate}
+                      value={numInputVal(room.waterRate)}
                       onChange={(e) =>
                         handleNumChange(room.id, 'waterRate', e.target.value)
                       }
@@ -478,7 +480,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                       <input
                         type="number"
                         min={0}
-                        value={room.waterPrev}
+                        value={numInputVal(room.waterPrev)}
                         onChange={(e) =>
                           handleNumChange(room.id, 'waterPrev', e.target.value)
                         }
@@ -492,7 +494,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                       <input
                         type="number"
                         min={0}
-                        value={room.waterCurr}
+                        value={numInputVal(room.waterCurr)}
                         onChange={(e) =>
                           handleNumChange(room.id, 'waterCurr', e.target.value)
                         }
@@ -511,7 +513,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                         type="number"
                         min={0}
                         step="1"
-                        value={room.waterRate}
+                        value={numInputVal(room.waterRate)}
                         onChange={(e) =>
                           handleNumChange(room.id, 'waterRate', e.target.value)
                         }
@@ -531,7 +533,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                   <input
                     type="number"
                     min={0}
-                    value={room.otherFees}
+                    value={numInputVal(room.otherFees)}
                     onChange={(e) =>
                       handleNumChange(room.id, 'otherFees', e.target.value)
                     }
@@ -733,7 +735,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                         type="number"
                         min={0}
                         step="1"
-                        value={room.rent}
+                        value={numInputVal(room.rent)}
                         onChange={(e) => handleNumChange(room.id, 'rent', e.target.value)}
                         aria-label={`ค่าเช่าห้อง ${room.roomNumber}`}
                         className="w-20 rounded border border-transparent bg-transparent px-1.5 py-1 text-right font-mono-num text-xs text-slate-900 dark:text-slate-100 hover:border-slate-300 dark:hover:border-slate-700 focus:border-teal-600 dark:focus:border-teal-500 focus:bg-white dark:focus:bg-slate-800 focus:outline-none"
@@ -746,7 +748,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                         type="number"
                         min={0}
                         disabled={isFlatElec}
-                        value={room.elecPrev}
+                        value={numInputVal(room.elecPrev)}
                         onChange={(e) => handleNumChange(room.id, 'elecPrev', e.target.value)}
                         aria-label={`มิเตอร์ไฟยกมาห้อง ${room.roomNumber}`}
                         className="w-20 rounded border border-transparent bg-transparent px-1.5 py-1 text-right font-mono-num text-xs text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 focus:border-teal-600 dark:focus:border-teal-500 focus:bg-white dark:focus:bg-slate-800 focus:outline-none disabled:opacity-40"
@@ -766,7 +768,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                           type="number"
                           min={0}
                           disabled={isFlatElec}
-                          value={room.elecCurr}
+                          value={numInputVal(room.elecCurr)}
                           onChange={(e) => handleNumChange(room.id, 'elecCurr', e.target.value)}
                           aria-label={`มิเตอร์ไฟปัจจุบันห้อง ${room.roomNumber}`}
                           className={`w-20 rounded border px-1.5 py-1 text-right font-mono-num text-xs focus:bg-white dark:focus:bg-slate-800 focus:outline-none disabled:opacity-40 ${
@@ -778,14 +780,14 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                       </div>
                     </td>
                     <td className="px-2.5 py-2.5 text-right font-mono-num text-slate-700 dark:text-slate-300 bg-amber-50/20 dark:bg-amber-950/10 whitespace-nowrap">
-                      {isFlatElec ? '-' : formatNumber(room.elecUnits)}
+                      {isFlatElec ? '-' : room.elecUnits === 0 ? '' : formatNumber(room.elecUnits)}
                     </td>
                     <td className="px-1.5 py-2.5 text-right bg-amber-50/20 dark:bg-amber-950/10">
                       <input
                         type="number"
                         min={0}
                         step="0.5"
-                        value={room.elecRate}
+                        value={numInputVal(room.elecRate)}
                         onChange={(e) => handleNumChange(room.id, 'elecRate', e.target.value)}
                         aria-label={`อัตราค่าไฟห้อง ${room.roomNumber}`}
                         className="w-16 rounded border border-transparent bg-transparent px-1.5 py-1 text-right font-mono-num text-xs text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 focus:border-teal-600 dark:focus:border-teal-500 focus:bg-white dark:focus:bg-slate-800 focus:outline-none"
@@ -815,7 +817,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                       <input
                         type="number"
                         min={0}
-                        value={room.waterPrev}
+                        value={numInputVal(room.waterPrev)}
                         disabled={isFlatWater}
                         onChange={(e) => handleNumChange(room.id, 'waterPrev', e.target.value)}
                         aria-label={`มิเตอร์น้ำยกมาห้อง ${room.roomNumber}`}
@@ -835,7 +837,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                         <input
                           type="number"
                           min={0}
-                          value={room.waterCurr}
+                          value={numInputVal(room.waterCurr)}
                           disabled={isFlatWater}
                           onChange={(e) => handleNumChange(room.id, 'waterCurr', e.target.value)}
                           aria-label={`มิเตอร์น้ำปัจจุบันห้อง ${room.roomNumber}`}
@@ -848,14 +850,14 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                       </div>
                     </td>
                     <td className="px-2.5 py-2.5 text-right font-mono-num text-slate-700 dark:text-slate-300 bg-sky-50/20 dark:bg-sky-950/10 whitespace-nowrap">
-                      {isFlatWater ? '-' : formatNumber(room.waterUnits)}
+                      {isFlatWater ? '-' : room.waterUnits === 0 ? '' : formatNumber(room.waterUnits)}
                     </td>
                     <td className="px-1.5 py-2.5 text-right bg-sky-50/20 dark:bg-sky-950/10">
                       <input
                         type="number"
                         min={0}
                         step="1"
-                        value={room.waterRate}
+                        value={numInputVal(room.waterRate)}
                         onChange={(e) => handleNumChange(room.id, 'waterRate', e.target.value)}
                         aria-label={`อัตราค่าน้ำห้อง ${room.roomNumber}`}
                         className="w-16 rounded border border-transparent bg-transparent px-1.5 py-1 text-right font-mono-num text-xs text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 focus:border-teal-600 dark:focus:border-teal-500 focus:bg-white dark:focus:bg-slate-800 focus:outline-none"
@@ -887,7 +889,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                         <input
                           type="number"
                           min={0}
-                          value={room.otherFees}
+                          value={numInputVal(room.otherFees)}
                           onChange={(e) => handleNumChange(room.id, 'otherFees', e.target.value)}
                           aria-label={`ค่าใช้จ่ายอื่น ๆ ห้อง ${room.roomNumber}`}
                           className="w-20 rounded border border-transparent bg-transparent px-1.5 py-1 text-right font-mono-num text-xs text-slate-900 dark:text-slate-100 hover:border-slate-300 dark:hover:border-slate-700 focus:border-teal-600 dark:focus:border-teal-500 focus:bg-white dark:focus:bg-slate-800 focus:outline-none"
@@ -1006,7 +1008,10 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                 </td>
                 <td colSpan={2} className="bg-amber-50/30 dark:bg-amber-950/15 border-l border-slate-200 dark:border-slate-800" />
                 <td className="px-2.5 py-3 text-right font-mono-num bg-amber-50/30 dark:bg-amber-950/15">
-                  {formatNumber(rooms.reduce((s, r) => s + r.elecUnits, 0))}
+                  {(() => {
+                    const total = rooms.reduce((s, r) => s + r.elecUnits, 0);
+                    return total === 0 ? '' : formatNumber(total);
+                  })()}
                 </td>
                 <td colSpan={2} className="bg-amber-50/30 dark:bg-amber-950/15" />
                 <td className="px-3 py-3 text-right font-mono-num bg-amber-50/50 dark:bg-amber-950/25 border-r border-slate-200 dark:border-slate-800">
@@ -1014,7 +1019,10 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                 </td>
                 <td colSpan={2} className="bg-sky-50/30 dark:bg-sky-950/15" />
                 <td className="px-2.5 py-3 text-right font-mono-num bg-sky-50/30 dark:bg-sky-950/15">
-                  {formatNumber(rooms.reduce((s, r) => s + r.waterUnits, 0))}
+                  {(() => {
+                    const total = rooms.reduce((s, r) => s + r.waterUnits, 0);
+                    return total === 0 ? '' : formatNumber(total);
+                  })()}
                 </td>
                 <td colSpan={2} className="bg-sky-50/30 dark:bg-sky-950/15" />
                 <td className="px-3 py-3 text-right font-mono-num bg-sky-50/50 dark:bg-sky-950/25 border-r border-slate-200 dark:border-slate-800">

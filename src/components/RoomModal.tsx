@@ -250,8 +250,10 @@ export const RoomModal: React.FC<RoomModalProps> = ({
               <input
                 type="number"
                 min={0}
-                value={rent}
-                onChange={(e) => setRent(Number(e.target.value))}
+                value={rent === 0 ? '' : rent}
+                onChange={(e) =>
+                  setRent(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0))
+                }
                 className={`${inputCls} font-mono-num`}
               />
             </div>
@@ -322,8 +324,12 @@ export const RoomModal: React.FC<RoomModalProps> = ({
                   type="number"
                   min={0}
                   disabled={elecType === ElecBillingType.FLAT_RATE}
-                  value={elecPrev}
-                  onChange={(e) => setElecPrev(Number(e.target.value))}
+                  value={elecPrev === 0 ? '' : elecPrev}
+                  onChange={(e) =>
+                    setElecPrev(
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                    )
+                  }
                   className={`${inputCls} font-mono-num disabled:bg-slate-100 dark:disabled:bg-slate-900 disabled:text-slate-400`}
                 />
               </div>
@@ -335,8 +341,12 @@ export const RoomModal: React.FC<RoomModalProps> = ({
                   type="number"
                   min={0}
                   disabled={elecType === ElecBillingType.FLAT_RATE}
-                  value={elecCurr}
-                  onChange={(e) => setElecCurr(Number(e.target.value))}
+                  value={elecCurr === 0 ? '' : elecCurr}
+                  onChange={(e) =>
+                    setElecCurr(
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                    )
+                  }
                   className={`${inputCls} font-mono-num disabled:bg-slate-100 dark:disabled:bg-slate-900 disabled:text-slate-400`}
                 />
               </div>
@@ -350,8 +360,12 @@ export const RoomModal: React.FC<RoomModalProps> = ({
                   type="number"
                   min={0}
                   step="0.5"
-                  value={elecRate}
-                  onChange={(e) => setElecRate(Number(e.target.value))}
+                  value={elecRate === 0 ? '' : elecRate}
+                  onChange={(e) =>
+                    setElecRate(
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                    )
+                  }
                   className={`${inputCls} font-mono-num`}
                 />
               </div>
@@ -397,8 +411,12 @@ export const RoomModal: React.FC<RoomModalProps> = ({
                   type="number"
                   min={0}
                   disabled={waterType === WaterBillingType.FLAT_RATE}
-                  value={waterPrev}
-                  onChange={(e) => setWaterPrev(Number(e.target.value))}
+                  value={waterPrev === 0 ? '' : waterPrev}
+                  onChange={(e) =>
+                    setWaterPrev(
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                    )
+                  }
                   className={`${inputCls} font-mono-num disabled:bg-slate-100 dark:disabled:bg-slate-900 disabled:text-slate-400`}
                 />
               </div>
@@ -410,8 +428,12 @@ export const RoomModal: React.FC<RoomModalProps> = ({
                   type="number"
                   min={0}
                   disabled={waterType === WaterBillingType.FLAT_RATE}
-                  value={waterCurr}
-                  onChange={(e) => setWaterCurr(Number(e.target.value))}
+                  value={waterCurr === 0 ? '' : waterCurr}
+                  onChange={(e) =>
+                    setWaterCurr(
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                    )
+                  }
                   className={`${inputCls} font-mono-num disabled:bg-slate-100 dark:disabled:bg-slate-900 disabled:text-slate-400`}
                 />
               </div>
@@ -425,8 +447,12 @@ export const RoomModal: React.FC<RoomModalProps> = ({
                   type="number"
                   min={0}
                   step="1"
-                  value={waterRate}
-                  onChange={(e) => setWaterRate(Number(e.target.value))}
+                  value={waterRate === 0 ? '' : waterRate}
+                  onChange={(e) =>
+                    setWaterRate(
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                    )
+                  }
                   className={`${inputCls} font-mono-num`}
                 />
               </div>
@@ -439,8 +465,12 @@ export const RoomModal: React.FC<RoomModalProps> = ({
                   min={0}
                   step="10"
                   disabled={waterType !== WaterBillingType.MINIMUM}
-                  value={waterMinFee}
-                  onChange={(e) => setWaterMinFee(Number(e.target.value))}
+                  value={waterMinFee === 0 ? '' : waterMinFee}
+                  onChange={(e) =>
+                    setWaterMinFee(
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                    )
+                  }
                   className={`${inputCls} font-mono-num disabled:bg-slate-100 dark:disabled:bg-slate-900 disabled:text-slate-400`}
                 />
               </div>
@@ -456,8 +486,12 @@ export const RoomModal: React.FC<RoomModalProps> = ({
               <input
                 type="number"
                 min={0}
-                value={otherFees}
-                onChange={(e) => setOtherFees(Number(e.target.value))}
+                value={otherFees === 0 ? '' : otherFees}
+                onChange={(e) =>
+                  setOtherFees(
+                    e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                  )
+                }
                 className={`${inputCls} font-mono-num`}
               />
             </div>

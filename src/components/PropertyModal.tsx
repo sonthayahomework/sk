@@ -242,8 +242,12 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
                   type="number"
                   min={0}
                   step="0.5"
-                  value={defaultElecRate}
-                  onChange={(e) => setDefaultElecRate(Number(e.target.value))}
+                  value={defaultElecRate === 0 ? '' : defaultElecRate}
+                  onChange={(e) =>
+                    setDefaultElecRate(
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                    )
+                  }
                   className={`${inputCls} font-mono-num`}
                 />
               </div>
@@ -273,8 +277,12 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
                   type="number"
                   min={0}
                   step="1"
-                  value={defaultWaterRate}
-                  onChange={(e) => setDefaultWaterRate(Number(e.target.value))}
+                  value={defaultWaterRate === 0 ? '' : defaultWaterRate}
+                  onChange={(e) =>
+                    setDefaultWaterRate(
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                    )
+                  }
                   className={`${inputCls} font-mono-num`}
                 />
               </div>
@@ -287,8 +295,12 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
                   min={0}
                   step="10"
                   disabled={defaultWaterType !== WaterBillingType.MINIMUM}
-                  value={defaultWaterMinFee}
-                  onChange={(e) => setDefaultWaterMinFee(Number(e.target.value))}
+                  value={defaultWaterMinFee === 0 ? '' : defaultWaterMinFee}
+                  onChange={(e) =>
+                    setDefaultWaterMinFee(
+                      e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0)
+                    )
+                  }
                   className={`${inputCls} font-mono-num disabled:bg-slate-100 dark:disabled:bg-slate-900 disabled:text-slate-400 dark:disabled:text-slate-600`}
                 />
               </div>

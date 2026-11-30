@@ -1932,7 +1932,7 @@ export default function App() {
           period
         )} ไปตั้งเป็น "มิเตอร์ยกมา" ในงวด ${formatThaiPeriod(
           getNextPeriod(period)
-        )} และตั้งค่ามิเตอร์ปัจจุบันเป็น 0`}
+        )} และตั้งค่ามิเตอร์ปัจจุบันเป็นช่องว่าง`}
         details={[
           activeProperty
             ? `หอพักเป้าหมาย: ${activeProperty.name}`
