@@ -89,7 +89,6 @@ import {
   cloudImportCsvScope,
   cloudMergeBundle,
   cloudReplaceAll,
-  cloudSetPeriod,
   cloudUpsertDeposit,
   cloudUpsertProperty,
   cloudUpsertRoom,
@@ -162,9 +161,10 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const isMountedRef = useRef(false);
+  const isPeriodMountedRef = useRef(false);
   const skipNextBroadcastRef = useRef(false);
-  const viewModeRef = useRef<AppViewMode>(viewMode);
   const initialCloudPeriodSyncedRef = useRef(false);
+  const hasUserChangedPeriodRef = useRef(false);
   const initialSnapshotRef = useRef({
     properties,
     rooms,
@@ -173,10 +173,6 @@ export default function App() {
   });
   const pendingRoomDraftsRef = useRef<Map<string, RoomBill>>(new Map());
   const pendingRoomTimersRef = useRef<Map<string, number>>(new Map());
-
-  useEffect(() => {
-    viewModeRef.current = viewMode;
-  }, [viewMode]);
 
   // Modals
   const [propertyModalOpen, setPropertyModalOpen] = useState(false);
@@ -217,7 +213,6 @@ export default function App() {
       localStorage.setItem(STORAGE_KEYS.PROPERTIES, JSON.stringify(properties));
       localStorage.setItem(STORAGE_KEYS.ROOMS, JSON.stringify(rooms));
       localStorage.setItem(STORAGE_KEYS.DEPOSITS, JSON.stringify(deposits));
-      localStorage.setItem(STORAGE_KEYS.PERIOD, JSON.stringify(period));
     } catch {
       // ignore storage quota errors
     }
@@ -226,7 +221,20 @@ export default function App() {
       return;
     }
     broadcastSyncMessage('DATA_UPDATED');
-  }, [properties, rooms, deposits, period]);
+  }, [properties, rooms, deposits]);
+
+  // Persist viewed period locally only (stepping months does not sync across tabs/devices)
+  useEffect(() => {
+    if (!isPeriodMountedRef.current) {
+      isPeriodMountedRef.current = true;
+      return;
+    }
+    try {
+      localStorage.setItem(STORAGE_KEYS.PERIOD, JSON.stringify(period));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [period]);
 
   // Keep activePropertyId valid whenever properties sync/change
   useEffect(() => {
@@ -245,12 +253,10 @@ export default function App() {
       const nextProps = loadFromStorage(STORAGE_KEYS.PROPERTIES, INITIAL_PROPERTIES);
       const nextRooms = loadFromStorage(STORAGE_KEYS.ROOMS, INITIAL_ROOMS);
       const nextDeposits = loadFromStorage(STORAGE_KEYS.DEPOSITS, INITIAL_DEPOSITS);
-      const nextPeriod = loadFromStorage(STORAGE_KEYS.PERIOD, INITIAL_PERIOD);
 
       setProperties(nextProps);
       setRooms(nextRooms);
       setDeposits(nextDeposits);
-      setPeriod(nextPeriod);
       setSyncNotice({
         type: 'success',
         text: `ซิงค์ข้อมูลล่าสุดอัตโนมัติแล้ว (${nextProps.length} หอพัก · ${nextRooms.length} รายการบิล)`,
@@ -297,11 +303,10 @@ export default function App() {
       },
       onCloudPeriod: (nextPeriod) => {
         if (
-          !initialCloudPeriodSyncedRef.current ||
-          viewModeRef.current !== 'tenant'
+          !initialCloudPeriodSyncedRef.current &&
+          !hasUserChangedPeriodRef.current
         ) {
           initialCloudPeriodSyncedRef.current = true;
-          skipNextBroadcastRef.current = true;
           setPeriod(nextPeriod);
         }
       },
@@ -430,8 +435,8 @@ export default function App() {
     : null;
 
   const handleManagePeriodChange = (nextPeriod: string) => {
+    hasUserChangedPeriodRef.current = true;
     setPeriod(nextPeriod);
-    syncCloudWrite(cloudSetPeriod(nextPeriod));
   };
 
   const handleUpdateRoom = (roomId: string, patch: Partial<RoomBill>) => {
@@ -1051,7 +1056,7 @@ export default function App() {
           computedRooms={computedRooms}
           deposits={deposits}
           period={period}
-          onChangePeriod={setPeriod}
+          onChangePeriod={handleManagePeriodChange}
           theme={theme}
           onToggleTheme={toggleTheme}
           onBackHome={() => setViewMode('home')}
