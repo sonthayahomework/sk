@@ -1,16 +1,15 @@
+import { StoredPasscodeLock } from '../types/dorm';
+import {
+  cloudFetchPasscodeLock,
+  cloudSetupPasscodeLock,
+  cloudUpdatePasscodeLock,
+} from './firestoreSync';
 import { broadcastSyncMessage } from './syncEngine';
 
 const LOCK_STORAGE_KEY = 'skledger_manage_lock_v1';
 const REMEMBER_STORAGE_KEY = 'skledger_manage_remember_v1';
 const REMEMBER_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 const PBKDF2_ITERATIONS = 100_000;
-
-interface StoredPasscodeLock {
-  salt: string;
-  passcodeHash: string;
-  createdAt: string;
-  updatedAt?: string;
-}
 
 interface StoredRememberState {
   unlocked: true;
@@ -74,23 +73,28 @@ async function hashPasscodePbkdf2(
   return toHex(new Uint8Array(derived));
 }
 
-const DEFAULT_FRONTEND_LOCK: StoredPasscodeLock = {
-  salt: '2e79eec28cf4854c712ff1c8203547c2',
-  passcodeHash:
-    '1853de180a658997d4cf3c0f429c85ee0cae893a7e28d9fda24529a77d97e778',
-  createdAt: '2026-11-30T00:00:00.000Z',
-};
-
-function readStoredLock(): StoredPasscodeLock | null {
+export function readStoredLock(): StoredPasscodeLock | null {
   try {
     const raw = localStorage.getItem(LOCK_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredPasscodeLock;
     if (
       typeof parsed?.salt === 'string' &&
-      typeof parsed?.passcodeHash === 'string'
+      typeof parsed?.passcodeHash === 'string' &&
+      parsed.salt.length > 0 &&
+      parsed.passcodeHash.length > 0
     ) {
-      return parsed;
+      return {
+        salt: parsed.salt,
+        passcodeHash: parsed.passcodeHash,
+        createdAt:
+          typeof parsed.createdAt === 'string' && parsed.createdAt
+            ? parsed.createdAt
+            : new Date().toISOString(),
+        ...(typeof parsed.updatedAt === 'string' && parsed.updatedAt
+          ? { updatedAt: parsed.updatedAt }
+          : {}),
+      };
     }
     return null;
   } catch {
@@ -98,8 +102,23 @@ function readStoredLock(): StoredPasscodeLock | null {
   }
 }
 
-function readEffectiveLock(): StoredPasscodeLock {
-  return readStoredLock() ?? DEFAULT_FRONTEND_LOCK;
+export function syncCloudPasscodeLock(cloudLock: StoredPasscodeLock | null): void {
+  if (!cloudLock) return;
+  try {
+    const existing = readStoredLock();
+    if (
+      existing &&
+      existing.salt === cloudLock.salt &&
+      existing.passcodeHash === cloudLock.passcodeHash &&
+      existing.createdAt === cloudLock.createdAt &&
+      existing.updatedAt === cloudLock.updatedAt
+    ) {
+      return;
+    }
+    localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(cloudLock));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function persistRememberState(rememberMe: boolean): void {
@@ -147,11 +166,13 @@ export function isRememberedUnlocked(): boolean {
 
 export async function setupPasscode(
   passcode: string,
-  rememberMe: boolean
-): Promise<{ ok: boolean; error?: string }> {
+  rememberMe: boolean,
+  fallbackPeriod = '2026-11'
+): Promise<{ ok: boolean; alreadyConfigured?: boolean; error?: string }> {
   if (readStoredLock()) {
     return {
       ok: false,
+      alreadyConfigured: true,
       error: 'รหัสผ่านระบบจัดการถูกตั้งค่าไว้แล้ว กรุณากรอกรหัสผ่านเพื่อเข้าใช้งาน',
     };
   }
@@ -167,22 +188,38 @@ export async function setupPasscode(
       window.crypto.getRandomValues(new Uint8Array(new ArrayBuffer(16)))
     );
     const passcodeHash = await hashPasscodePbkdf2(passcode, salt);
+    const nowIso = new Date().toISOString();
     const record: StoredPasscodeLock = {
       salt,
       passcodeHash,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
-    localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(record));
+
+    const cloudRes = await cloudSetupPasscodeLock(record, fallbackPeriod);
+    if (!cloudRes.created) {
+      syncCloudPasscodeLock(cloudRes.lock);
+      broadcastSyncMessage('AUTH_UPDATED');
+      return {
+        ok: false,
+        alreadyConfigured: true,
+        error:
+          'รหัสผ่านระบบจัดการถูกตั้งค่าไว้แล้วจากอุปกรณ์อื่น กรุณากรอกรหัสผ่านเพื่อเข้าใช้งาน',
+      };
+    }
+
+    syncCloudPasscodeLock(cloudRes.lock);
     persistRememberState(rememberMe);
     broadcastSyncMessage('AUTH_UPDATED');
     return { ok: true };
   } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : '';
+    const isWebCrypto = rawMsg.includes('Web Crypto');
     return {
       ok: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : 'ไม่สามารถบันทึกรหัสผ่านลงเบราว์เซอร์ได้',
+      error: isWebCrypto
+        ? rawMsg
+        : 'ไม่สามารถบันทึกรหัสผ่านขึ้นระบบกลางได้ กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้ง',
     };
   }
 }
@@ -191,9 +228,26 @@ export async function verifyPasscode(
   passcode: string,
   rememberMe: boolean
 ): Promise<{ ok: boolean; error?: string }> {
-  const stored = readEffectiveLock();
   if (!passcode) {
     return { ok: false, error: 'กรุณากรอกรหัสผ่านระบบจัดการ' };
+  }
+
+  let stored = readStoredLock();
+  try {
+    const cloudLock = await cloudFetchPasscodeLock();
+    if (cloudLock) {
+      syncCloudPasscodeLock(cloudLock);
+      stored = cloudLock;
+    }
+  } catch {
+    // Fall back to locally cached lock when offline
+  }
+
+  if (!stored) {
+    return {
+      ok: false,
+      error: 'ยังไม่ได้ตั้งค่ารหัสผ่านระบบจัดการ กรุณาตั้งรหัสผ่านครั้งแรกก่อน',
+    };
   }
 
   try {
@@ -225,9 +279,9 @@ export async function verifyPasscode(
 export async function changePasscode(
   currentPasscode: string,
   newPasscode: string,
-  rememberMe: boolean
+  rememberMe: boolean,
+  fallbackPeriod = '2026-11'
 ): Promise<{ ok: boolean; error?: string }> {
-  const stored = readEffectiveLock();
   if (!currentPasscode) {
     return { ok: false, error: 'กรุณากรอกรหัสผ่านเดิมเพื่อยืนยัน' };
   }
@@ -235,6 +289,24 @@ export async function changePasscode(
     return {
       ok: false,
       error: 'กรุณาระบุรหัสผ่านใหม่ความยาว 4–128 ตัวอักษร',
+    };
+  }
+
+  let stored = readStoredLock();
+  try {
+    const cloudLock = await cloudFetchPasscodeLock();
+    if (cloudLock) {
+      syncCloudPasscodeLock(cloudLock);
+      stored = cloudLock;
+    }
+  } catch {
+    // Fall back to cached lock check; cloud update below still enforces online write
+  }
+
+  if (!stored) {
+    return {
+      ok: false,
+      error: 'ยังไม่ได้ตั้งค่ารหัสผ่านระบบจัดการ',
     };
   }
 
@@ -260,7 +332,18 @@ export async function changePasscode(
       createdAt: stored.createdAt,
       updatedAt: new Date().toISOString(),
     };
-    localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(updated));
+
+    try {
+      await cloudUpdatePasscodeLock(updated, fallbackPeriod);
+    } catch {
+      return {
+        ok: false,
+        error:
+          'ไม่สามารถบันทึกรหัสผ่านใหม่ขึ้นระบบกลางได้ กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ต',
+      };
+    }
+
+    syncCloudPasscodeLock(updated);
     persistRememberState(rememberMe);
     broadcastSyncMessage('AUTH_UPDATED');
     return { ok: true };

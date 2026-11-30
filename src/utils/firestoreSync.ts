@@ -5,6 +5,7 @@ import {
   getDocFromServer,
   getDocs,
   onSnapshot,
+  runTransaction,
   serverTimestamp,
   setDoc,
   writeBatch,
@@ -16,6 +17,7 @@ import {
   PaymentStatus,
   Property,
   RoomBill,
+  StoredPasscodeLock,
   WaterBillingType,
 } from '../types/dorm';
 import {
@@ -41,6 +43,7 @@ type BatchWriteOp =
       type: 'set';
       ref: DocumentReference;
       data: Record<string, unknown>;
+      merge?: boolean;
     }
   | {
       type: 'delete';
@@ -91,6 +94,45 @@ function sanitizePeriod(period: unknown, fallback = '2026-11'): string {
   return /^\d{4}-\d{2}$/.test(fallback)
     ? fallback
     : new Date().toISOString().slice(0, 7);
+}
+
+function fromFirestorePasscodeLock(
+  data: Record<string, unknown> | undefined
+): StoredPasscodeLock | null {
+  if (!data) return null;
+  const salt = typeof data.passcodeSalt === 'string' ? data.passcodeSalt : '';
+  const passcodeHash =
+    typeof data.passcodeHash === 'string' ? data.passcodeHash : '';
+  const createdAt =
+    typeof data.passcodeCreatedAt === 'string' && data.passcodeCreatedAt
+      ? data.passcodeCreatedAt
+      : '';
+  if (
+    !/^[0-9a-fA-F]{16,128}$/.test(salt) ||
+    !/^[0-9a-fA-F]{32,128}$/.test(passcodeHash) ||
+    !createdAt
+  ) {
+    return null;
+  }
+  const updatedAt =
+    typeof data.passcodeUpdatedAt === 'string' && data.passcodeUpdatedAt
+      ? data.passcodeUpdatedAt
+      : undefined;
+  return { salt, passcodeHash, createdAt, updatedAt };
+}
+
+function toFirestorePasscodeFields(
+  lock: StoredPasscodeLock
+): Record<string, unknown> {
+  const fields: Record<string, unknown> = {
+    passcodeSalt: lock.salt,
+    passcodeHash: lock.passcodeHash,
+    passcodeCreatedAt: lock.createdAt.slice(0, 40),
+  };
+  if (lock.updatedAt) {
+    fields.passcodeUpdatedAt = lock.updatedAt.slice(0, 40);
+  }
+  return fields;
 }
 
 function toFirestoreProperty(prop: Property): {
@@ -379,7 +421,11 @@ async function commitWriteOperations(ops: BatchWriteOp[]): Promise<void> {
     const batch = writeBatch(db);
     for (const op of chunk) {
       if (op.type === 'set') {
-        batch.set(op.ref, op.data);
+        if (op.merge) {
+          batch.set(op.ref, op.data, { merge: true });
+        } else {
+          batch.set(op.ref, op.data);
+        }
       } else {
         batch.delete(op.ref);
       }
@@ -398,11 +444,15 @@ async function ensureLedgerExists(fallbackPeriod = '2026-11'): Promise<void> {
       return;
     }
     markLocalWrite();
-    await setDoc(ledgerDocRef(), {
-      ledgerId: DEFAULT_LEDGER_ID,
-      period: sanitizePeriod(fallbackPeriod),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      ledgerDocRef(),
+      {
+        ledgerId: DEFAULT_LEDGER_ID,
+        period: sanitizePeriod(fallbackPeriod),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
     markLocalWrite();
     ledgerConfirmed = true;
   } catch {
@@ -410,15 +460,114 @@ async function ensureLedgerExists(fallbackPeriod = '2026-11'): Promise<void> {
   }
 }
 
+export async function cloudFetchPasscodeLock(): Promise<StoredPasscodeLock | null> {
+  const path = `ledgers/${DEFAULT_LEDGER_ID}`;
+  try {
+    const snap = await getDocFromServer(ledgerDocRef());
+    if (!snap.exists()) return null;
+    ledgerConfirmed = true;
+    return fromFirestorePasscodeLock(snap.data() as Record<string, unknown>);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function cloudSetupPasscodeLock(
+  lock: StoredPasscodeLock,
+  fallbackPeriod = '2026-11'
+): Promise<{ created: boolean; lock: StoredPasscodeLock }> {
+  const path = `ledgers/${DEFAULT_LEDGER_ID}`;
+  try {
+    markLocalWrite();
+    const result = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ledgerDocRef());
+      if (snap.exists()) {
+        const existing = fromFirestorePasscodeLock(
+          snap.data() as Record<string, unknown>
+        );
+        if (existing) {
+          return { created: false, lock: existing };
+        }
+        tx.set(
+          ledgerDocRef(),
+          {
+            ...toFirestorePasscodeFields(lock),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return { created: true, lock };
+      }
+
+      tx.set(ledgerDocRef(), {
+        ledgerId: DEFAULT_LEDGER_ID,
+        period: sanitizePeriod(fallbackPeriod),
+        ...toFirestorePasscodeFields(lock),
+        updatedAt: serverTimestamp(),
+      });
+      return { created: true, lock };
+    });
+    markLocalWrite();
+    ledgerConfirmed = true;
+    return result;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function cloudUpdatePasscodeLock(
+  lock: StoredPasscodeLock,
+  fallbackPeriod = '2026-11'
+): Promise<void> {
+  const path = `ledgers/${DEFAULT_LEDGER_ID}`;
+  try {
+    markLocalWrite();
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ledgerDocRef());
+      if (snap.exists()) {
+        const existing = fromFirestorePasscodeLock(
+          snap.data() as Record<string, unknown>
+        );
+        tx.set(
+          ledgerDocRef(),
+          {
+            ...toFirestorePasscodeFields({
+              ...lock,
+              createdAt: existing?.createdAt || lock.createdAt,
+            }),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } else {
+        tx.set(ledgerDocRef(), {
+          ledgerId: DEFAULT_LEDGER_ID,
+          period: sanitizePeriod(fallbackPeriod),
+          ...toFirestorePasscodeFields(lock),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+    markLocalWrite();
+    ledgerConfirmed = true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function cloudSetPeriod(period: string): Promise<void> {
   const path = `ledgers/${DEFAULT_LEDGER_ID}`;
   try {
     markLocalWrite();
-    await setDoc(ledgerDocRef(), {
-      ledgerId: DEFAULT_LEDGER_ID,
-      period: sanitizePeriod(period),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      ledgerDocRef(),
+      {
+        ledgerId: DEFAULT_LEDGER_ID,
+        period: sanitizePeriod(period),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
     markLocalWrite();
     ledgerConfirmed = true;
   } catch (error) {
@@ -491,6 +640,7 @@ export async function cloudUpsertRooms(
       ops.push({
         type: 'set',
         ref: ledgerDocRef(),
+        merge: true,
         data: {
           ledgerId: DEFAULT_LEDGER_ID,
           period: sanitizePeriod(nextPeriod),
@@ -577,6 +727,7 @@ export async function cloudReplaceAll(snapshot: CloudLedgerSnapshot): Promise<vo
       {
         type: 'set',
         ref: ledgerDocRef(),
+        merge: true,
         data: {
           ledgerId: DEFAULT_LEDGER_ID,
           period: sanitizePeriod(snapshot.period),
@@ -644,6 +795,7 @@ export async function cloudMergeBundle(
       ops.push({
         type: 'set',
         ref: ledgerDocRef(),
+        merge: true,
         data: {
           ledgerId: DEFAULT_LEDGER_ID,
           period: sanitizePeriod(snapshot.period),
@@ -696,6 +848,7 @@ export async function cloudImportCsvScope(params: {
       ops.push({
         type: 'set',
         ref: ledgerDocRef(),
+        merge: true,
         data: {
           ledgerId: DEFAULT_LEDGER_ID,
           period: sanitizePeriod(params.nextPeriod),
@@ -734,10 +887,12 @@ export async function cloudImportCsvScope(params: {
 
 export interface SubscribeCloudLedgerParams {
   localSnapshot: CloudLedgerSnapshot;
+  initialLocalPasscodeLock?: StoredPasscodeLock | null;
   onCloudProperties: (properties: Property[]) => void;
   onCloudRooms: (rooms: RoomBill[]) => void;
   onCloudDeposits: (deposits: DepositRecord[]) => void;
   onCloudPeriod: (period: string) => void;
+  onCloudPasscodeLock: (lock: StoredPasscodeLock | null) => void;
   onRemoteUpdateToast: (message: string) => void;
   onError: (err: Error) => void;
 }
@@ -778,8 +933,10 @@ export function initializeOrSubscribeCloudLedger(
           ledgerConfirmed = true;
           const data = snap.data() as Record<string, unknown>;
           const nextPeriod = sanitizePeriod(data.period);
+          const nextLock = fromFirestorePasscodeLock(data);
           const wasHydrated = hydrated.ledger;
           hydrated.ledger = true;
+          params.onCloudPasscodeLock(nextLock);
           params.onCloudPeriod(nextPeriod);
           if (wasHydrated && !snap.metadata.hasPendingWrites && !snap.metadata.fromCache) {
             scheduleRemoteToast();
@@ -902,15 +1059,20 @@ export function initializeOrSubscribeCloudLedger(
       if (cancelled) return;
 
       if (!ledgerSnap.exists()) {
+        const seedLedgerData: Record<string, unknown> = {
+          ledgerId: DEFAULT_LEDGER_ID,
+          period: sanitizePeriod(params.localSnapshot.period),
+          updatedAt: serverTimestamp(),
+          ...(params.initialLocalPasscodeLock
+            ? toFirestorePasscodeFields(params.initialLocalPasscodeLock)
+            : {}),
+        };
         const seedOps: BatchWriteOp[] = [
           {
             type: 'set',
             ref: ledgerDocRef(),
-            data: {
-              ledgerId: DEFAULT_LEDGER_ID,
-              period: sanitizePeriod(params.localSnapshot.period),
-              updatedAt: serverTimestamp(),
-            },
+            merge: true,
+            data: seedLedgerData,
           },
         ];
 
@@ -941,10 +1103,35 @@ export function initializeOrSubscribeCloudLedger(
 
         await commitWriteOperations(seedOps);
         ledgerConfirmed = true;
+        if (!cancelled) {
+          params.onCloudPasscodeLock(params.initialLocalPasscodeLock ?? null);
+        }
       } else {
         ledgerConfirmed = true;
+        const ledgerData = ledgerSnap.data() as Record<string, unknown>;
+        const cloudLock = fromFirestorePasscodeLock(ledgerData);
+        if (!cloudLock && params.initialLocalPasscodeLock) {
+          try {
+            const promoted = await cloudSetupPasscodeLock(
+              params.initialLocalPasscodeLock,
+              params.localSnapshot.period
+            );
+            if (!cancelled) {
+              params.onCloudPasscodeLock(promoted.lock);
+            }
+          } catch {
+            if (!cancelled) {
+              params.onCloudPasscodeLock(params.initialLocalPasscodeLock);
+            }
+          }
+        } else if (!cancelled) {
+          params.onCloudPasscodeLock(cloudLock);
+        }
       }
     } catch {
+      if (!cancelled) {
+        params.onCloudPasscodeLock(params.initialLocalPasscodeLock ?? null);
+      }
       // Offline or unreachable at startup: attach listeners so Firestore SDK syncs when online
     } finally {
       if (!cancelled) {

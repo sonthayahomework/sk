@@ -43,13 +43,36 @@ service cloud.firestore {
       return existsAfter(/databases/$(database)/documents/ledgers/$(ledgerId));
     }
 
+    function isValidPasscodeHex(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen && val.matches('^[0-9a-fA-F]+$');
+    }
+
     function isValidLedger(data, ledgerId) {
       return data.keys().hasAll(['ledgerId', 'period', 'updatedAt'])
-        && data.keys().hasOnly(['ledgerId', 'period', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ledgerId', 'period', 'updatedAt',
+          'passcodeSalt', 'passcodeHash', 'passcodeCreatedAt', 'passcodeUpdatedAt'
+        ])
         && data.ledgerId == ledgerId
         && isValidId(data.ledgerId)
         && isValidPeriod(data.period)
-        && data.updatedAt == request.time;
+        && data.updatedAt == request.time
+        && (
+          (
+            !('passcodeSalt' in data)
+            && !('passcodeHash' in data)
+            && !('passcodeCreatedAt' in data)
+            && !('passcodeUpdatedAt' in data)
+          ) || (
+            'passcodeSalt' in data
+            && 'passcodeHash' in data
+            && 'passcodeCreatedAt' in data
+            && isValidPasscodeHex(data.passcodeSalt, 16, 128)
+            && isValidPasscodeHex(data.passcodeHash, 32, 128)
+            && isNonEmptyStr(data.passcodeCreatedAt, 40)
+            && (!('passcodeUpdatedAt' in data) || isBoundedStr(data.passcodeUpdatedAt, 40))
+          )
+        );
     }
 
     function isValidProperty(data, propertyId) {
@@ -162,7 +185,22 @@ service cloud.firestore {
       allow update: if isValidId(ledgerId)
         && isValidLedger(incoming(), ledgerId)
         && incoming().ledgerId == existing().ledgerId
-        && incoming().diff(existing()).affectedKeys().hasOnly(['period', 'updatedAt']);
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['period', 'updatedAt'])
+          || (
+            !('passcodeHash' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'passcodeSalt', 'passcodeHash', 'passcodeCreatedAt', 'passcodeUpdatedAt', 'updatedAt'
+            ])
+          )
+          || (
+            'passcodeHash' in existing()
+            && incoming().passcodeCreatedAt == existing().passcodeCreatedAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'passcodeSalt', 'passcodeHash', 'passcodeUpdatedAt', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if false;
 
       match /properties/{propertyId} {

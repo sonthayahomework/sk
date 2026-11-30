@@ -19,6 +19,26 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "passcodeSalt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[0-9a-fA-F]+$"
+        },
+        "passcodeHash": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 128,
+          "pattern": "^[0-9a-fA-F]+$"
+        },
+        "passcodeCreatedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "passcodeUpdatedAt": {
+          "type": "string",
+          "maxLength": 40
         }
       },
       "required": ["ledgerId", "period", "updatedAt"]

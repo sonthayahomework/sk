@@ -69,6 +69,8 @@ import {
   hasConfiguredPasscode,
   isRememberedUnlocked,
   lockManagement,
+  readStoredLock,
+  syncCloudPasscodeLock,
 } from './utils/passcodeAuth';
 import {
   broadcastSyncMessage,
@@ -130,6 +132,9 @@ export default function App() {
     return urlState.viewMode === 'tenant' ? 'tenant' : 'home';
   });
   const [needsSetup, setNeedsSetup] = useState(() => !hasConfiguredPasscode());
+  const [isCheckingPasscode, setIsCheckingPasscode] = useState(
+    () => !hasConfiguredPasscode()
+  );
   const [isUnlocked, setIsUnlocked] = useState(() => isRememberedUnlocked());
   const [adminCredentialsModalOpen, setAdminCredentialsModalOpen] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{
@@ -266,6 +271,7 @@ export default function App() {
     const drafts = pendingRoomDraftsRef.current;
     const unsub = initializeOrSubscribeCloudLedger({
       localSnapshot: initialSnapshotRef.current,
+      initialLocalPasscodeLock: readStoredLock(),
       onCloudProperties: (nextProps) => {
         skipNextBroadcastRef.current = true;
         setProperties(nextProps);
@@ -299,10 +305,20 @@ export default function App() {
           setPeriod(nextPeriod);
         }
       },
+      onCloudPasscodeLock: (cloudLock) => {
+        if (cloudLock) {
+          syncCloudPasscodeLock(cloudLock);
+          setNeedsSetup(false);
+        } else {
+          setNeedsSetup(!hasConfiguredPasscode());
+        }
+        setIsCheckingPasscode(false);
+      },
       onRemoteUpdateToast: (message) => {
         setSyncNotice({ type: 'success', text: message });
       },
       onError: () => {
+        setIsCheckingPasscode(false);
         setSyncNotice({
           type: 'error',
           text: 'ไม่สามารถเชื่อมต่อระบบซิงค์คลาวด์ได้ชั่วคราว ข้อมูลยังถูกบันทึกไว้ในเครื่องนี้',
@@ -1060,6 +1076,7 @@ export default function App() {
       <>
         <HomeScreen
           needsSetup={needsSetup}
+          isCheckingPasscode={isCheckingPasscode}
           isUnlocked={isUnlocked}
           propertyCount={properties.length}
           roomCount={rooms.length}
@@ -1070,6 +1087,10 @@ export default function App() {
             if (isUnlocked) setViewMode('manage');
           }}
           onUnlockSuccess={handleUnlockSuccess}
+          onAlreadyConfigured={() => {
+            setNeedsSetup(false);
+            setIsCheckingPasscode(false);
+          }}
           onLockManage={handleLockManage}
           onOpenChangePasscode={() => setAdminCredentialsModalOpen(true)}
           syncNotice={syncNotice}

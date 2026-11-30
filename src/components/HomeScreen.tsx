@@ -23,6 +23,7 @@ const REMEMBER_PREF_KEY = 'skledger_remember_pref_v1';
 
 interface HomeScreenProps {
   needsSetup: boolean;
+  isCheckingPasscode?: boolean;
   isUnlocked: boolean;
   propertyCount: number;
   roomCount: number;
@@ -31,6 +32,7 @@ interface HomeScreenProps {
   onEnterTenant: () => void;
   onEnterManage: () => void;
   onUnlockSuccess: () => void;
+  onAlreadyConfigured?: () => void;
   onLockManage: () => void;
   onOpenChangePasscode?: () => void;
   syncNotice?: { type: 'success' | 'error'; text: string } | null;
@@ -43,6 +45,7 @@ interface HomeScreenProps {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   needsSetup,
+  isCheckingPasscode = false,
   isUnlocked,
   propertyCount,
   roomCount,
@@ -51,6 +54,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onEnterTenant,
   onEnterManage,
   onUnlockSuccess,
+  onAlreadyConfigured,
   onLockManage,
   onOpenChangePasscode,
   syncNotice,
@@ -95,6 +99,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         : await verifyPasscode(passcode, rememberMe);
 
       if (!result.ok) {
+        if ('alreadyConfigured' in result && result.alreadyConfigured) {
+          onAlreadyConfigured?.();
+        }
         setError(result.error || 'รหัสผ่านไม่ถูกต้อง');
         return;
       }
@@ -241,9 +248,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       >
                         {isUnlocked
                           ? 'จำรหัสผ่านไว้แล้ว'
+                          : isCheckingPasscode
+                          ? 'กำลังตรวจสอบรหัสผ่านจากระบบกลาง...'
                           : needsSetup
-                          ? 'ตั้งรหัสผ่านครั้งแรก'
-                          : 'ใช้รหัสผ่านระบบจัดการ'}
+                          ? 'ตั้งรหัสผ่านครั้งแรก (ตั้งรอบเดียว ใช้ได้ทุกเครื่อง)'
+                          : 'ใช้รหัสผ่านที่ตั้งไว้ (ซิงค์ทุกเครื่องอัตโนมัติ)'}
                       </p>
                     </div>
                   </div>
@@ -261,6 +270,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     onSubmit={handleSubmit}
                     className="space-y-2.5"
                   >
+                    {isCheckingPasscode && (
+                      <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-3 py-2 text-xs text-slate-600 dark:text-slate-300">
+                        กำลังตรวจสอบการตั้งค่ารหัสผ่านจากระบบกลาง...
+                      </div>
+                    )}
                     {error && (
                       <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/50 px-3 py-2 text-xs font-medium text-red-700 dark:text-red-300">
                         {error}
@@ -272,8 +286,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         htmlFor="sk-manage-passcode"
                         className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                       >
-                        {needsSetup
-                          ? 'กำหนดรหัสผ่านเข้าระบบจัดการ'
+                        {needsSetup && !isCheckingPasscode
+                          ? 'กำหนดรหัสผ่านเข้าระบบจัดการ (ตั้งครั้งเดียว)'
                           : 'รหัสผ่านเข้าระบบจัดการ'}
                       </label>
                       <div className="relative">
@@ -283,12 +297,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           name="password"
                           type={showPasscode ? 'text' : 'password'}
                           inputMode="numeric"
-                          autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                          autoComplete={
+                            needsSetup && !isCheckingPasscode
+                              ? 'new-password'
+                              : 'current-password'
+                          }
                           required
+                          disabled={isCheckingPasscode}
                           value={passcode}
                           onChange={(e) => setPasscode(e.target.value)}
                           placeholder="กรอกรหัสผ่าน"
-                          className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-9 pr-11 py-2.5 text-base tracking-wider text-slate-900 dark:text-slate-100 placeholder:text-sm placeholder:tracking-normal placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-teal-600 dark:focus:border-teal-500 focus:bg-white dark:focus:bg-slate-800 focus:outline-none"
+                          className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-9 pr-11 py-2.5 text-base tracking-wider text-slate-900 dark:text-slate-100 placeholder:text-sm placeholder:tracking-normal placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-teal-600 dark:focus:border-teal-500 focus:bg-white dark:focus:bg-slate-800 focus:outline-none disabled:opacity-60"
                         />
                         <button
                           type="button"
@@ -353,19 +372,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <button
                     type="submit"
                     form="manage-unlock-form"
-                    disabled={loading}
+                    disabled={loading || isCheckingPasscode}
                     className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] dark:bg-slate-100 dark:hover:bg-white px-4 py-3 text-sm font-semibold text-white dark:text-slate-900 shadow-sm transition-all disabled:opacity-60"
                   >
                     <Lock className="h-4 w-4" />
                     <span>
-                      {loading
+                      {isCheckingPasscode
+                        ? 'กำลังเชื่อมต่อระบบกลาง...'
+                        : loading
                         ? 'กำลังตรวจสอบ...'
                         : needsSetup
                         ? 'บันทึกรหัสผ่านและเข้าจัดการ'
                         : 'ปลดล็อกเข้าสู่ระบบจัดการ'}
                     </span>
                   </button>
-                  {!needsSetup && onOpenChangePasscode && (
+                  {!isCheckingPasscode && !needsSetup && onOpenChangePasscode && (
                     <button
                       type="button"
                       onClick={onOpenChangePasscode}

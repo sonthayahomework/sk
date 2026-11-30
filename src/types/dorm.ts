@@ -110,3 +110,10 @@ export interface BackupBundle {
   rooms: RoomBill[];
   deposits: DepositRecord[];
 }
+
+export interface StoredPasscodeLock {
+  salt: string;
+  passcodeHash: string;
+  createdAt: string;
+  updatedAt?: string;
+}
