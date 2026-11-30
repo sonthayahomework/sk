@@ -1,0 +1,1386 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  AlertTriangle,
+  Building2,
+  CalendarClock,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileText,
+  FolderArchive,
+  Layers,
+  LogOut,
+  Menu,
+  Moon,
+  Plus,
+  Receipt,
+  Search,
+  ShieldCheck,
+  Sun,
+  Table2,
+  Trash2,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import {
+  BackupBundle,
+  ComputedRoomBill,
+  DepositRecord,
+  PaymentStatus,
+  Property,
+  RoomBill,
+} from './types/dorm';
+import {
+  INITIAL_DEPOSITS,
+  INITIAL_PERIOD,
+  INITIAL_PROPERTIES,
+  INITIAL_ROOMS,
+} from './data/initialData';
+import {
+  computeAllRoomBillsWithArrears,
+  formatBaht,
+  formatThaiPeriod,
+  generateReceiptNumber,
+  getNextPeriod,
+  getPrevPeriod,
+} from './utils/calculations';
+import {
+  createBackupBundle,
+  downloadCsvExport,
+  downloadJsonBackup,
+} from './utils/backupExport';
+import { BillingTable } from './components/BillingTable';
+import { OverviewPanel } from './components/OverviewPanel';
+import { ReceiptCenter } from './components/ReceiptCenter';
+import { ReceiptModal } from './components/ReceiptModal';
+import { BackupPanel } from './components/BackupPanel';
+import { ArrearsPanel } from './components/ArrearsPanel';
+import { DepositsPanel } from './components/DepositsPanel';
+import { PropertyModal } from './components/PropertyModal';
+import { RoomModal } from './components/RoomModal';
+import { ConfirmModal } from './components/ConfirmModal';
+import { LoginScreen } from './components/LoginScreen';
+
+type ActiveTab = 'billing' | 'arrears' | 'deposits' | 'overview' | 'receipts' | 'backup';
+type ThemeMode = 'dark' | 'light';
+
+const STORAGE_KEYS = {
+  PROPERTIES: 'skledger_properties_v1',
+  ROOMS: 'skledger_rooms_v1',
+  DEPOSITS: 'skledger_deposits_v1',
+  PERIOD: 'skledger_period_v1',
+  THEME: 'skledger_theme_v1',
+};
+
+const LEGACY_STORAGE_KEYS: Record<string, string> = {
+  [STORAGE_KEYS.PROPERTIES]: 'dormledger_properties_v1',
+  [STORAGE_KEYS.ROOMS]: 'dormledger_rooms_v1',
+  [STORAGE_KEYS.DEPOSITS]: 'dormledger_deposits_v1',
+  [STORAGE_KEYS.PERIOD]: 'dormledger_period_v1',
+  [STORAGE_KEYS.THEME]: 'dormledger_theme_v1',
+};
+
+function loadFromStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw =
+      localStorage.getItem(key) ||
+      (LEGACY_STORAGE_KEYS[key] ? localStorage.getItem(LEGACY_STORAGE_KEYS[key]) : null);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      const saved =
+        localStorage.getItem(STORAGE_KEYS.THEME) ||
+        localStorage.getItem(LEGACY_STORAGE_KEYS[STORAGE_KEYS.THEME]);
+      return saved === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  // Admin Auth State (token held strictly in React state memory)
+  const [authChecked, setAuthChecked] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [adminId, setAdminId] = useState<string | null>(null);
+
+  const [properties, setProperties] = useState<Property[]>(() =>
+    loadFromStorage(STORAGE_KEYS.PROPERTIES, INITIAL_PROPERTIES)
+  );
+  const [rooms, setRooms] = useState<RoomBill[]>(() =>
+    loadFromStorage(STORAGE_KEYS.ROOMS, INITIAL_ROOMS)
+  );
+  const [deposits, setDeposits] = useState<DepositRecord[]>(() =>
+    loadFromStorage(STORAGE_KEYS.DEPOSITS, INITIAL_DEPOSITS)
+  );
+  const [period, setPeriod] = useState<string>(() =>
+    loadFromStorage(STORAGE_KEYS.PERIOD, INITIAL_PERIOD)
+  );
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('billing');
+  const [activePropertyId, setActivePropertyId] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | PaymentStatus>('ALL');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Modals
+  const [propertyModalOpen, setPropertyModalOpen] = useState(false);
+  const [editingProperty, setEditingProperty] = useState<Property | null>(null);
+  const [deleteTargetProperty, setDeleteTargetProperty] = useState<Property | null>(null);
+  const [roomModalOpen, setRoomModalOpen] = useState(false);
+  const [editingRoom, setEditingRoom] = useState<RoomBill | null>(null);
+  const [receiptRoomId, setReceiptRoomId] = useState<string | null>(null);
+  const [deleteTargetRoom, setDeleteTargetRoom] = useState<RoomBill | null>(null);
+  const [carryOverConfirmOpen, setCarryOverConfirmOpen] = useState(false);
+
+  // Sync theme with <html> class and localStorage
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(STORAGE_KEYS.THEME, theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  // Check server-side admin auth status on mount (restores Remember Me session if valid)
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/status', {
+      credentials: 'same-origin',
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        setNeedsSetup(Boolean(data?.needsSetup));
+        if (
+          data?.authenticated &&
+          typeof data?.token === 'string' &&
+          typeof data?.adminId === 'string'
+        ) {
+          setAuthToken(data.token);
+          setAdminId(data.adminId);
+        }
+        setAuthChecked(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist domain data locally
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.PROPERTIES, JSON.stringify(properties));
+  }, [properties]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.ROOMS, JSON.stringify(rooms));
+  }, [rooms]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.DEPOSITS, JSON.stringify(deposits));
+  }, [deposits]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.PERIOD, JSON.stringify(period));
+  }, [period]);
+
+  const handleAuthSuccess = (token: string, loggedInAdminId: string) => {
+    setAuthToken(token);
+    setAdminId(loggedInAdminId);
+    setNeedsSetup(false);
+  };
+
+  const handleLogout = async () => {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'X-Requested-With': 'SKLedger',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
+    }).catch(() => {});
+    setAuthToken(null);
+    setAdminId(null);
+    setMobileMenuOpen(false);
+  };
+
+  // Compute all room bills including prior-month accumulated arrears
+  const computedRooms: ComputedRoomBill[] = useMemo(
+    () => computeAllRoomBillsWithArrears(rooms),
+    [rooms]
+  );
+
+  // Count rooms with 2+ months unpaid across all periods
+  const multiMonthArrearsCount = useMemo(() => {
+    const counts = new Map<string, number>();
+    computedRooms.forEach((r) => {
+      if (r.paymentStatus === PaymentStatus.PAID) return;
+      const key = `${r.propertyId}::${r.roomNumber.trim().toLowerCase()}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    let twoPlus = 0;
+    counts.forEach((c) => {
+      if (c >= 2) twoPlus += 1;
+    });
+    return twoPlus;
+  }, [computedRooms]);
+
+  // Filter rooms for active period, property, search, and payment status
+  const visibleRooms = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return computedRooms.filter((room) => {
+      if (room.period !== period) return false;
+      if (activePropertyId !== 'ALL' && room.propertyId !== activePropertyId) {
+        return false;
+      }
+      if (statusFilter !== 'ALL' && room.paymentStatus !== statusFilter) {
+        return false;
+      }
+      if (q) {
+        const matchRoom = room.roomNumber.toLowerCase().includes(q);
+        const matchTenant = room.tenantName.toLowerCase().includes(q);
+        if (!matchRoom && !matchTenant) return false;
+      }
+      return true;
+    });
+  }, [computedRooms, period, activePropertyId, statusFilter, searchQuery]);
+
+  // Summary metrics for current filtered view
+  const summary = useMemo(() => {
+    const totalRent = visibleRooms.reduce((s, r) => s + r.rent, 0);
+    const totalElec = visibleRooms.reduce((s, r) => s + r.elecTotal, 0);
+    const totalWater = visibleRooms.reduce((s, r) => s + r.waterTotal, 0);
+    const totalOther = visibleRooms.reduce((s, r) => s + r.otherFees, 0);
+    const grandTotal = visibleRooms.reduce((s, r) => s + r.grandTotal, 0);
+    const priorArrearsTotal = visibleRooms.reduce(
+      (s, r) => s + r.priorArrearsTotal,
+      0
+    );
+    const paidTotal = visibleRooms
+      .filter((r) => r.paymentStatus === PaymentStatus.PAID)
+      .reduce((s, r) => s + r.grandTotal, 0);
+    const unpaidTotal = grandTotal - paidTotal;
+    return {
+      totalRent,
+      totalElec,
+      totalWater,
+      totalOther,
+      grandTotal,
+      priorArrearsTotal,
+      paidTotal,
+      unpaidTotal,
+    };
+  }, [visibleRooms]);
+
+  const activeProperty = properties.find((p) => p.id === activePropertyId) || null;
+  const receiptRoom =
+    computedRooms.find((r) => r.id === receiptRoomId) || null;
+  const receiptProperty = receiptRoom
+    ? properties.find((p) => p.id === receiptRoom.propertyId) || null
+    : null;
+
+  const handleUpdateRoom = (roomId: string, patch: Partial<RoomBill>) => {
+    setRooms((prev) =>
+      prev.map((r) => (r.id === roomId ? { ...r, ...patch } : r))
+    );
+  };
+
+  const handleBulkUpdateStatus = (roomIds: string[], status: PaymentStatus) => {
+    const idSet = new Set(roomIds);
+    const today = new Date().toISOString().slice(0, 10);
+    setRooms((prev) =>
+      prev.map((r) =>
+        idSet.has(r.id)
+          ? {
+              ...r,
+              paymentStatus: status,
+              paidAt: status === PaymentStatus.PAID ? r.paidAt || today : undefined,
+            }
+          : r
+      )
+    );
+  };
+
+  const handleSettleRoomIds = (roomIds: string[]) => {
+    const idSet = new Set(roomIds);
+    const today = new Date().toISOString().slice(0, 10);
+    setRooms((prev) =>
+      prev.map((r) =>
+        idSet.has(r.id)
+          ? {
+              ...r,
+              paymentStatus: PaymentStatus.PAID,
+              paidAt: today,
+              paymentMethod: r.paymentMethod || 'โอนเงิน',
+            }
+          : r
+      )
+    );
+  };
+
+  const handleSaveRoom = (saved: RoomBill) => {
+    setRooms((prev) => {
+      const exists = prev.some((r) => r.id === saved.id);
+      if (exists) {
+        return prev.map((r) => (r.id === saved.id ? saved : r));
+      }
+      return [...prev, saved];
+    });
+    setRoomModalOpen(false);
+    setEditingRoom(null);
+  };
+
+  const handleDeleteRoomConfirm = () => {
+    if (!deleteTargetRoom) return;
+    setRooms((prev) => prev.filter((r) => r.id !== deleteTargetRoom.id));
+    setDeleteTargetRoom(null);
+  };
+
+  const handleSaveProperty = (saved: Property) => {
+    setProperties((prev) => {
+      const exists = prev.some((p) => p.id === saved.id);
+      if (exists) {
+        return prev.map((p) => (p.id === saved.id ? saved : p));
+      }
+      return [...prev, saved];
+    });
+    setActivePropertyId(saved.id);
+    setPropertyModalOpen(false);
+    setEditingProperty(null);
+  };
+
+  const handleRequestDeleteProperty = (prop: Property) => {
+    setPropertyModalOpen(false);
+    setEditingProperty(null);
+    setDeleteTargetProperty(prop);
+  };
+
+  const handleDeletePropertyConfirm = () => {
+    if (!deleteTargetProperty) return;
+    const targetId = deleteTargetProperty.id;
+    setProperties((prev) => prev.filter((p) => p.id !== targetId));
+    setRooms((prev) => prev.filter((r) => r.propertyId !== targetId));
+    setDeposits((prev) => prev.filter((d) => d.propertyId !== targetId));
+    if (activePropertyId === targetId) {
+      setActivePropertyId('ALL');
+    }
+    setDeleteTargetProperty(null);
+  };
+
+  const handleSaveDeposit = (record: DepositRecord) => {
+    setDeposits((prev) => {
+      const exists = prev.some((d) => d.id === record.id);
+      if (exists) {
+        return prev.map((d) => (d.id === record.id ? record : d));
+      }
+      return [record, ...prev];
+    });
+  };
+
+  const handleDeleteDeposit = (id: string) => {
+    setDeposits((prev) => prev.filter((d) => d.id !== id));
+  };
+
+  // Carry over current month's closing meters to next month's opening meters
+  const handleCarryOverMeters = () => {
+    const nextPeriod = getNextPeriod(period);
+    const sourceRooms = rooms.filter(
+      (r) =>
+        r.period === period &&
+        (activePropertyId === 'ALL' || r.propertyId === activePropertyId)
+    );
+
+    if (sourceRooms.length === 0) {
+      setCarryOverConfirmOpen(false);
+      return;
+    }
+
+    const propMap = new Map(properties.map((p) => [p.id, p]));
+
+    setRooms((prev) => {
+      const updated = [...prev];
+      sourceRooms.forEach((src) => {
+        const prop = propMap.get(src.propertyId);
+        const existingIdx = updated.findIndex(
+          (r) =>
+            r.period === nextPeriod &&
+            r.propertyId === src.propertyId &&
+            r.roomNumber === src.roomNumber
+        );
+
+        const nextRoom: RoomBill = {
+          ...src,
+          id:
+            existingIdx >= 0
+              ? updated[existingIdx].id
+              : `room-${src.propertyId}-${nextPeriod}-${src.roomNumber}-${Date.now()}`,
+          period: nextPeriod,
+          elecPrev: src.elecCurr,
+          elecCurr: src.elecCurr,
+          waterPrev: src.waterCurr,
+          waterCurr: src.waterCurr,
+          paymentStatus: PaymentStatus.UNPAID,
+          paidAt: undefined,
+          paymentMethod: undefined,
+          receiptNumber: generateReceiptNumber(
+            prop?.receiptPrefix || 'SKL',
+            nextPeriod,
+            src.roomNumber
+          ),
+          dueDate: `${nextPeriod}-05`,
+        };
+
+        if (existingIdx >= 0) {
+          updated[existingIdx] = nextRoom;
+        } else {
+          updated.push(nextRoom);
+        }
+      });
+      return updated;
+    });
+
+    setPeriod(nextPeriod);
+    setCarryOverConfirmOpen(false);
+  };
+
+  const handleRestoreBackup = (
+    bundle: BackupBundle,
+    mode: 'replace' | 'merge'
+  ) => {
+    if (mode === 'replace') {
+      setProperties(bundle.properties);
+      setRooms(bundle.rooms);
+      setDeposits(bundle.deposits);
+      if (bundle.period) setPeriod(bundle.period);
+      setActivePropertyId(
+        bundle.properties.length === 1 ? bundle.properties[0].id : 'ALL'
+      );
+    } else {
+      setProperties((prev) => {
+        const map = new Map(prev.map((p) => [p.id, p]));
+        bundle.properties.forEach((p) => map.set(p.id, p));
+        return Array.from(map.values());
+      });
+      setRooms((prev) => {
+        const map = new Map(prev.map((r) => [r.id, r]));
+        bundle.rooms.forEach((r) => map.set(r.id, r));
+        return Array.from(map.values());
+      });
+      setDeposits((prev) => {
+        const map = new Map(prev.map((d) => [d.id, d]));
+        bundle.deposits.forEach((d) => map.set(d.id, d));
+        return Array.from(map.values());
+      });
+    }
+    setActiveTab('billing');
+  };
+
+  const handleImportCsvRooms = (
+    importedRooms: RoomBill[],
+    replaceCurrentScope: boolean
+  ) => {
+    setRooms((prev) => {
+      if (!replaceCurrentScope) {
+        return [...prev, ...importedRooms];
+      }
+      const importedPeriods = new Set(importedRooms.map((r) => r.period));
+      const importedProps = new Set(importedRooms.map((r) => r.propertyId));
+      const kept = prev.filter(
+        (r) => !(importedPeriods.has(r.period) && importedProps.has(r.propertyId))
+      );
+      return [...kept, ...importedRooms];
+    });
+    if (importedRooms.length > 0 && !importedRooms.some((r) => r.period === period)) {
+      const latestPeriod = [...importedRooms].map((r) => r.period).sort().pop();
+      if (latestPeriod) setPeriod(latestPeriod);
+    }
+    setActiveTab('billing');
+  };
+
+  const handleExportCsv = () => {
+    downloadCsvExport(visibleRooms, properties, `SKLedger-billing-${period}.csv`);
+  };
+
+  const handleQuickJsonExport = () => {
+    downloadJsonBackup(createBackupBundle(properties, rooms, deposits, period));
+  };
+
+  const navItems: {
+    id: ActiveTab;
+    label: string;
+    icon: React.ReactNode;
+    count?: number;
+  }[] = [
+    {
+      id: 'billing',
+      label: 'ตารางค่าห้องและมิเตอร์',
+      icon: <Table2 className="h-4 w-4" />,
+    },
+    {
+      id: 'arrears',
+      label: 'ยอดค้างชำระหลายเดือน',
+      icon: <AlertTriangle className="h-4 w-4" />,
+      count: multiMonthArrearsCount > 0 ? multiMonthArrearsCount : undefined,
+    },
+    {
+      id: 'deposits',
+      label: 'ระบบบันทึกมัดจำ',
+      icon: <ShieldCheck className="h-4 w-4" />,
+    },
+    {
+      id: 'receipts',
+      label: 'ระบบใบเสร็จ (4-5 ห้อง/A4)',
+      icon: <Receipt className="h-4 w-4" />,
+    },
+    {
+      id: 'overview',
+      label: 'ภาพรวมทุกหอพัก',
+      icon: <Layers className="h-4 w-4" />,
+    },
+    {
+      id: 'backup',
+      label: 'สำรองข้อมูล (Export / Import)',
+      icon: <FolderArchive className="h-4 w-4" />,
+    },
+  ];
+
+  const periodRoomCountByProp = useMemo(() => {
+    const counts = new Map<string, number>();
+    rooms
+      .filter((r) => r.period === period)
+      .forEach((r) => counts.set(r.propertyId, (counts.get(r.propertyId) || 0) + 1));
+    return counts;
+  }, [rooms, period]);
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 text-sm">
+        กำลังตรวจสอบสิทธิ์การเข้าใช้งาน SKLedger...
+      </div>
+    );
+  }
+
+  if (!authToken) {
+    return (
+      <LoginScreen
+        needsSetup={needsSetup}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onAuthSuccess={handleAuthSuccess}
+      />
+    );
+  }
+
+  const SidebarContent = () => (
+    <div className="flex h-full flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+        <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+          SKLedger
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+            title={theme === 'dark' ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'}
+            aria-label={theme === 'dark' ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'}
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4" />
+            ) : (
+              <Moon className="h-4 w-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="ปิดเมนู"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Main Navigation */}
+      <div className="px-3 py-4 space-y-1">
+        <div className="px-2.5 pb-1.5 text-xs font-medium text-slate-400 dark:text-slate-500">
+          เมนูหลัก
+        </div>
+        {navItems.map((item) => {
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(item.id);
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                {item.icon}
+                <span className="truncate">{item.label}</span>
+              </span>
+              {item.count !== undefined && (
+                <span className="font-mono-num text-[11px] font-semibold text-red-600 dark:text-red-400">
+                  {item.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Property Switcher with Delete Option */}
+      <div className="flex-1 overflow-y-auto px-3 py-3 border-t border-slate-200 dark:border-slate-800">
+        <div className="flex items-center justify-between px-2.5 pb-2">
+          <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
+            หอพักในความดูแล ({properties.length})
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingProperty(null);
+              setPropertyModalOpen(true);
+            }}
+            className="rounded p-1 text-teal-700 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/60"
+            title="เพิ่มหอพักใหม่"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => {
+              setActivePropertyId('ALL');
+              setMobileMenuOpen(false);
+            }}
+            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-colors ${
+              activePropertyId === 'ALL'
+                ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-medium'
+                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+            }`}
+          >
+            <span className="truncate">ทุกหอพักรวมกัน</span>
+            <span className="font-mono-num text-[11px] opacity-80">
+              {rooms.filter((r) => r.period === period).length}
+            </span>
+          </button>
+
+          {properties.map((prop) => {
+            const active = activePropertyId === prop.id;
+            const count = periodRoomCountByProp.get(prop.id) || 0;
+            return (
+              <div
+                key={prop.id}
+                className={`group flex items-center gap-1 rounded-lg transition-colors ${
+                  active
+                    ? 'bg-teal-700 dark:bg-teal-600 text-white font-medium'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePropertyId(prop.id);
+                    if (activeTab === 'overview') setActiveTab('billing');
+                    setMobileMenuOpen(false);
+                  }}
+                  className="flex flex-1 min-w-0 items-center justify-between pl-3 pr-1 py-2 text-xs text-left"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Building2 className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                    <span className="truncate">{prop.name}</span>
+                  </span>
+                  <span className="font-mono-num text-[11px] opacity-80 ml-2">
+                    {count}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTargetProperty(prop)}
+                  className={`mr-1.5 rounded p-1 transition-opacity ${
+                    active
+                      ? 'text-white/80 hover:text-white hover:bg-white/15'
+                      : 'text-slate-400 opacity-70 lg:opacity-0 lg:group-hover:opacity-100 hover:text-red-600 dark:hover:text-red-400'
+                  }`}
+                  title={`ลบหอพัก "${prop.name}"`}
+                  aria-label={`ลบหอพัก ${prop.name}`}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Quick Backup + Admin Session Footer */}
+      <div className="border-t border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
+        <button
+          type="button"
+          onClick={handleQuickJsonExport}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/60 px-3 py-2 text-xs font-medium text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/60 transition-colors"
+        >
+          <Download className="h-3.5 w-3.5 shrink-0" />
+          <span>สำรองข้อมูล (.JSON)</span>
+        </button>
+
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 px-3 py-2">
+          <div className="flex items-center gap-2 min-w-0 text-xs">
+            <UserCheck className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+            <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+              {adminId || 'Admin'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+            title="ออกจากระบบ"
+          >
+            <LogOut className="h-3 w-3" />
+            <span>ออก</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const handleTouchStartEdge = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (mobileMenuOpen) return;
+    const touch = e.touches[0];
+    if (!touch || touch.clientX > 44) {
+      touchStartRef.current = null;
+      return;
+    }
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTouchEndEdge = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = Math.abs(touch.clientY - start.y);
+    if (dx >= 48 && dx > dy * 1.2) {
+      setMobileMenuOpen(true);
+    }
+  };
+
+  return (
+    <div
+      onTouchStart={handleTouchStartEdge}
+      onTouchEnd={handleTouchEndEdge}
+      className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+    >
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block w-[264px] shrink-0 no-print">
+        <div className="sticky top-0 h-screen">
+          <SidebarContent />
+        </div>
+      </aside>
+
+      {/* Mobile Swipeable Slide-Over Drawer */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden no-print">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 bg-slate-900/50 dark:bg-black/75 backdrop-blur-[1px]"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <motion.div
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', stiffness: 360, damping: 36 }}
+              drag="x"
+              dragConstraints={{ left: -280, right: 0 }}
+              dragElastic={0.05}
+              onDragEnd={(_, info) => {
+                if (info.offset.x < -70 || info.velocity.x < -300) {
+                  setMobileMenuOpen(false);
+                }
+              }}
+              className="relative z-10 w-[278px] max-w-[85vw] h-full shadow-2xl touch-pan-y"
+            >
+              <SidebarContent />
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col overflow-x-hidden">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-20 flex items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-6 py-2.5 sm:py-3.5 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden rounded-lg p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              aria-label="เปิดเมนูสไลด์ด้านข้าง"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+                <span className="truncate">
+                  {activeProperty ? activeProperty.name : 'ทุกหอพักรวมกัน'}
+                </span>
+                <span aria-hidden="true">/</span>
+                <span className="whitespace-nowrap">{formatThaiPeriod(period)}</span>
+              </div>
+              <h1 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
+                {navItems.find((n) => n.id === activeTab)?.label}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {activeProperty && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProperty(activeProperty);
+                    setPropertyModalOpen(true);
+                  }}
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>ตั้งค่าหอพัก</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTargetProperty(activeProperty)}
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/50 whitespace-nowrap shrink-0"
+                  title={`ลบหอพัก ${activeProperty.name}`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>ลบหอพัก</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('backup')}
+              className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+              title="Export / Import ไฟล์สำรองข้อมูล"
+            >
+              <FolderArchive className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+              <span>Export / Import</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="lg:hidden rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              aria-label={theme === 'dark' ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'}
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingRoom(null);
+                setRoomModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 px-3 sm:px-4 py-2 text-xs font-medium text-white whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span className="sm:hidden">เพิ่มห้อง</span>
+              <span className="hidden sm:inline">เพิ่มห้องเช่า</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Horizontal Slide Switcher (Tabs & Dormitories) */}
+        <div className="lg:hidden border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 no-print">
+          {/* Slide Tabs */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-3 py-2 snap-x">
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`snap-start inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'bg-teal-700 dark:bg-teal-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.count !== undefined && (
+                    <span
+                      className={`font-mono-num text-[10px] font-bold ${
+                        active ? 'text-amber-200' : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      ({item.count})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Slide Dormitory Switcher */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-3 pb-2 snap-x">
+            <button
+              type="button"
+              onClick={() => setActivePropertyId('ALL')}
+              className={`snap-start inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                activePropertyId === 'ALL'
+                  ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <span>ทุกหอพัก</span>
+              <span className="font-mono-num opacity-80">
+                {rooms.filter((r) => r.period === period).length}
+              </span>
+            </button>
+            {properties.map((prop) => {
+              const active = activePropertyId === prop.id;
+              const count = periodRoomCountByProp.get(prop.id) || 0;
+              return (
+                <button
+                  key={prop.id}
+                  type="button"
+                  onClick={() => {
+                    setActivePropertyId(prop.id);
+                    if (activeTab === 'overview') setActiveTab('billing');
+                  }}
+                  className={`snap-start inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/70 text-teal-800 dark:text-teal-300'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Building2 className="h-3 w-3 shrink-0" />
+                  <span className="max-w-[140px] truncate">{prop.name}</span>
+                  <span className="font-mono-num opacity-80">{count}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProperty(null);
+                setPropertyModalOpen(true);
+              }}
+              className="snap-start inline-flex items-center gap-1 rounded-md border border-dashed border-teal-400 dark:border-teal-700 px-2.5 py-1 text-[11px] font-medium text-teal-700 dark:text-teal-400 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3 w-3" />
+              <span>เพิ่มหอ</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Workspace Viewport */}
+        <main className="flex-1 p-3 sm:p-6 space-y-5 sm:space-y-6">
+          {/* Period & Filter Toolbar (shown on Billing, Receipts, Overview) */}
+          {(activeTab === 'billing' || activeTab === 'receipts' || activeTab === 'overview') && (
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 sm:px-4 py-3 no-print">
+              {/* Period Stepper */}
+              <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPeriod(getPrevPeriod(period))}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    title="เดือนก่อนหน้า"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <div className="min-w-[120px] sm:min-w-[140px] text-center">
+                    <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                      งวดบิลประจำเดือน
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {formatThaiPeriod(period)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPeriod(getNextPeriod(period))}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    title="เดือนถัดไป"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCarryOverConfirmOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                >
+                  <CalendarClock className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                  <span>ยกยอดมิเตอร์ไปเดือนถัดไป</span>
+                </button>
+              </div>
+
+              {/* Search & Status Filter (on Billing tab) */}
+              {activeTab === 'billing' && (
+                <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+                  <div className="relative w-full sm:w-auto">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="ค้นหาเลขห้อง / ชื่อผู้เช่า"
+                      className="w-full sm:w-56 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-3 py-2 sm:py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-teal-600 dark:focus:border-teal-500 focus:bg-white dark:focus:bg-slate-800 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1 w-full sm:w-auto">
+                    {(['ALL', PaymentStatus.UNPAID, PaymentStatus.PAID, PaymentStatus.OVERDUE] as const).map(
+                      (status) => (
+                        <button
+                          key={status}
+                          type="button"
+                          onClick={() => setStatusFilter(status)}
+                          className={`flex-1 sm:flex-none rounded-md px-2 sm:px-2.5 py-1.5 sm:py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            statusFilter === status
+                              ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-sm'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {status === 'ALL' ? 'ทั้งหมด' : status}
+                        </button>
+                      )
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>CSV</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('receipts')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/60 px-3 py-1.5 text-xs font-medium text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/60 whitespace-nowrap shrink-0"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>พิมพ์ใบเสร็จชุด A4</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleTheme}
+                    className="hidden lg:inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                    title={theme === 'dark' ? 'โหมดสว่าง' : 'โหมดมืด'}
+                  >
+                    {theme === 'dark' ? (
+                      <>
+                        <Sun className="h-3.5 w-3.5" />
+                        <span>Light</span>
+                      </>
+                    ) : (
+                      <>
+                        <Moon className="h-3.5 w-3.5" />
+                        <span>Dark</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Billing View */}
+          {activeTab === 'billing' && (
+            <>
+              {/* 4-column KPI Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    ยอดรวมเดือนนี้ ({visibleRooms.length} ห้อง)
+                  </div>
+                  <div className="mt-1.5 font-mono-num text-xl font-bold text-slate-900 dark:text-slate-100">
+                    ฿{formatBaht(summary.grandTotal)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    รวมค่าไฟ · รวมค่าน้ำ · อื่น ๆ
+                  </div>
+                  <div className="mt-1.5 font-mono-num text-sm font-semibold text-slate-800 dark:text-slate-200">
+                    ไฟ ฿{formatBaht(summary.totalElec)} · น้ำ ฿
+                    {formatBaht(summary.totalWater)} · อื่น ฿
+                    {formatBaht(summary.totalOther)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    รับชำระแล้ว / รอชำระเดือนนี้
+                  </div>
+                  <div className="mt-1.5 font-mono-num text-sm font-semibold">
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      ฿{formatBaht(summary.paidTotal)}
+                    </span>
+                    <span className="text-slate-400 dark:text-slate-600 mx-1.5">/</span>
+                    <span className="text-amber-700 dark:text-amber-400">
+                      ฿{formatBaht(summary.unpaidTotal)}
+                    </span>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4">
+                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                    <span>ค้างสะสมจากเดือนก่อน</span>
+                    {summary.priorArrearsTotal > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('arrears')}
+                        className="text-teal-700 dark:text-teal-400 hover:underline font-medium"
+                      >
+                        รวมยอดค้าง
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-1.5 font-mono-num text-xl font-bold text-red-600 dark:text-red-400">
+                    ฿{formatBaht(summary.priorArrearsTotal)}
+                  </div>
+                </div>
+              </div>
+
+              <BillingTable
+                rooms={visibleRooms}
+                properties={properties}
+                showPropertyCol={activePropertyId === 'ALL'}
+                onUpdateRoom={handleUpdateRoom}
+                onBulkUpdateStatus={handleBulkUpdateStatus}
+                onEditRoomModal={(room) => {
+                  setEditingRoom(room);
+                  setRoomModalOpen(true);
+                }}
+                onDeleteRoom={(room) => setDeleteTargetRoom(room)}
+                onOpenReceipt={(room) => setReceiptRoomId(room.id)}
+                onOpenArrearsView={() => setActiveTab('arrears')}
+              />
+            </>
+          )}
+
+          {/* Multi-Month Arrears Consolidation View */}
+          {activeTab === 'arrears' && (
+            <ArrearsPanel
+              rooms={computedRooms}
+              properties={properties}
+              activePropertyId={activePropertyId}
+              onSettleRoomIds={handleSettleRoomIds}
+            />
+          )}
+
+          {/* Security Deposits View */}
+          {activeTab === 'deposits' && (
+            <DepositsPanel
+              deposits={deposits}
+              properties={properties}
+              rooms={computedRooms}
+              activePropertyId={activePropertyId}
+              onSaveDeposit={handleSaveDeposit}
+              onDeleteDeposit={handleDeleteDeposit}
+            />
+          )}
+
+          {/* Overview View */}
+          {activeTab === 'overview' && (
+            <OverviewPanel
+              properties={properties}
+              rooms={computedRooms}
+              period={period}
+              onSelectProperty={(propId) => {
+                setActivePropertyId(propId);
+                setActiveTab('billing');
+              }}
+              onEditProperty={(prop) => {
+                setEditingProperty(prop);
+                setPropertyModalOpen(true);
+              }}
+              onDeleteProperty={(prop) => setDeleteTargetProperty(prop)}
+              onAddProperty={() => {
+                setEditingProperty(null);
+                setPropertyModalOpen(true);
+              }}
+            />
+          )}
+
+          {/* Batch Receipt Center */}
+          {activeTab === 'receipts' && (
+            <ReceiptCenter
+              rooms={visibleRooms}
+              properties={properties}
+              period={period}
+            />
+          )}
+
+          {/* Local Backup Export / Import Panel */}
+          {activeTab === 'backup' && (
+            <BackupPanel
+              properties={properties}
+              rooms={rooms}
+              deposits={deposits}
+              period={period}
+              activePropertyId={activePropertyId}
+              onRestoreBackup={handleRestoreBackup}
+              onImportCsvRooms={handleImportCsvRooms}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Modals */}
+      <PropertyModal
+        open={propertyModalOpen}
+        editingProperty={editingProperty}
+        onSave={handleSaveProperty}
+        onDelete={handleRequestDeleteProperty}
+        onClose={() => {
+          setPropertyModalOpen(false);
+          setEditingProperty(null);
+        }}
+      />
+
+      <RoomModal
+        open={roomModalOpen}
+        editingRoom={editingRoom}
+        properties={properties}
+        defaultPropertyId={
+          activePropertyId === 'ALL'
+            ? properties[0]?.id || ''
+            : activePropertyId
+        }
+        period={period}
+        onSave={handleSaveRoom}
+        onClose={() => {
+          setRoomModalOpen(false);
+          setEditingRoom(null);
+        }}
+      />
+
+      <ReceiptModal
+        room={receiptRoom}
+        property={receiptProperty}
+        onClose={() => setReceiptRoomId(null)}
+        onTogglePaid={handleUpdateRoom}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTargetRoom)}
+        tone="danger"
+        title="ยืนยันการลบข้อมูลห้องเช่า"
+        description={
+          deleteTargetRoom
+            ? `คุณต้องการลบข้อมูลห้อง ${deleteTargetRoom.roomNumber} (${deleteTargetRoom.tenantName}) ประจำเดือน ${formatThaiPeriod(deleteTargetRoom.period)} ใช่หรือไม่`
+            : ''
+        }
+        confirmLabel="ลบข้อมูลห้อง"
+        onCancel={() => setDeleteTargetRoom(null)}
+        onConfirm={handleDeleteRoomConfirm}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTargetProperty)}
+        tone="danger"
+        title="ยืนยันการลบหอพักออกจากระบบ"
+        description={
+          deleteTargetProperty
+            ? `คุณต้องการลบหอพัก "${deleteTargetProperty.name}" ออกจากระบบใช่หรือไม่ ข้อมูลบิลและมัดจำทั้งหมดของหอพักนี้จะถูกลบไปด้วย`
+            : ''
+        }
+        details={
+          deleteTargetProperty
+            ? [
+                `หอพักที่จะลบ: ${deleteTargetProperty.name}`,
+                `รายการบิลที่จะถูกลบ: ${
+                  rooms.filter((r) => r.propertyId === deleteTargetProperty.id)
+                    .length
+                } รายการ`,
+                `รายการมัดจำที่จะถูกลบ: ${
+                  deposits.filter((d) => d.propertyId === deleteTargetProperty.id)
+                    .length
+                } รายการ`,
+              ]
+            : []
+        }
+        confirmLabel="ยืนยันลบหอพัก"
+        onCancel={() => setDeleteTargetProperty(null)}
+        onConfirm={handleDeletePropertyConfirm}
+      />
+
+      <ConfirmModal
+        open={carryOverConfirmOpen}
+        title="ยกยอดมิเตอร์น้ำ-ไฟไปเดือนถัดไป"
+        description={`ระบบจะนำเลข "มิเตอร์ไฟปัจจุบัน" และ "มิเตอร์น้ำปัจจุบัน" ของงวด ${formatThaiPeriod(
+          period
+        )} ไปตั้งเป็น "มิเตอร์ยกมา" ในงวด ${formatThaiPeriod(
+          getNextPeriod(period)
+        )}`}
+        details={[
+          activeProperty
+            ? `หอพักเป้าหมาย: ${activeProperty.name}`
+            : `หอพักเป้าหมาย: ทุกหอพักรวมกัน`,
+          `จำนวนห้องที่จะยกยอด: ${
+            rooms.filter(
+              (r) =>
+                r.period === period &&
+                (activePropertyId === 'ALL' || r.propertyId === activePropertyId)
+            ).length
+          } ห้อง`,
+        ]}
+        confirmLabel="ยืนยันยกยอดมิเตอร์"
+        onCancel={() => setCarryOverConfirmOpen(false)}
+        onConfirm={handleCarryOverMeters}
+      />
+    </div>
+  );
+}

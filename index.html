@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="th" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SKLedger — ระบบบริหารค่าห้องหอพักรวมหลายแห่ง</title>
+    <meta
+      name="description"
+      content="SKLedger ระบบบริหารจัดการค่าเช่าห้องพัก คำนวณมิเตอร์น้ำ-ไฟอัตโนมัติ บันทึกมัดจำ ออกใบเสร็จรับเงิน A4 และสำรองข้อมูล Export/Import"
+    />
+    <meta property="og:title" content="SKLedger — ระบบบริหารค่าห้องหอพักรวมหลายแห่ง" />
+    <meta
+      property="og:description"
+      content="SKLedger ระบบบริหารจัดการค่าเช่าห้องพัก คำนวณมิเตอร์น้ำ-ไฟอัตโนมัติ ออกใบเสร็จรับเงิน A4 และสำรองข้อมูล Export/Import"
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+      rel="stylesheet"
+      crossorigin="anonymous"
+    />
+    <script>
+      try {
+        var savedTheme =
+          localStorage.getItem('skledger_theme_v1') ||
+          localStorage.getItem('dormledger_theme_v1');
+        if (savedTheme === 'light') {
+          document.documentElement.classList.remove('dark');
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased selection:bg-teal-100 dark:selection:bg-teal-900 selection:text-teal-900 dark:selection:text-teal-100">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

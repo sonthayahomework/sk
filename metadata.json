@@ -1,0 +1,6 @@
+{
+  "name": "SKLedger — ระบบบริหารค่าห้องหอพักหลายแห่ง",
+  "description": "ระบบบริหารจัดการค่าเช่าห้องพัก คำนวณมิเตอร์น้ำ-ไฟ มัดจำ ค้างชำระ ออกใบเสร็จ A4 และสำรองข้อมูล Export/Import สำหรับหอพักหลายแห่ง",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
