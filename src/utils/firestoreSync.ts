@@ -29,12 +29,6 @@ import { toSafeDocId } from './idUtils';
 export const DEFAULT_LEDGER_ID = 'skledger-main';
 const MAX_BATCH_OPS = 350;
 
-export interface CloudPasscodeLock {
-  salt: string;
-  passcodeHash: string;
-  createdAt: string;
-}
-
 export interface CloudLedgerSnapshot {
   properties: Property[];
   rooms: RoomBill[];
@@ -54,13 +48,14 @@ type BatchWriteOp =
     };
 
 let ledgerConfirmed = false;
+let lastLocalWriteAt = 0;
+
+function markLocalWrite() {
+  lastLocalWriteAt = Date.now();
+}
 
 function ledgerDocRef() {
   return doc(db, 'ledgers', DEFAULT_LEDGER_ID);
-}
-
-function lockDocRef() {
-  return doc(db, 'ledgers', DEFAULT_LEDGER_ID, 'config', 'lock');
 }
 
 function propertiesColRef() {
@@ -96,21 +91,6 @@ function sanitizePeriod(period: unknown, fallback = '2026-11'): string {
   return /^\d{4}-\d{2}$/.test(fallback)
     ? fallback
     : new Date().toISOString().slice(0, 7);
-}
-
-function isValidLockRecord(lock: CloudPasscodeLock | null | undefined): lock is CloudPasscodeLock {
-  if (!lock) return false;
-  return (
-    typeof lock.salt === 'string' &&
-    lock.salt.length === 32 &&
-    /^[0-9a-fA-F]+$/.test(lock.salt) &&
-    typeof lock.passcodeHash === 'string' &&
-    lock.passcodeHash.length === 64 &&
-    /^[0-9a-fA-F]+$/.test(lock.passcodeHash) &&
-    typeof lock.createdAt === 'string' &&
-    lock.createdAt.length >= 1 &&
-    lock.createdAt.length <= 64
-  );
 }
 
 function toFirestoreProperty(prop: Property): {
@@ -393,6 +373,7 @@ function fromFirestoreDeposit(
 }
 
 async function commitWriteOperations(ops: BatchWriteOp[]): Promise<void> {
+  markLocalWrite();
   for (let i = 0; i < ops.length; i += MAX_BATCH_OPS) {
     const chunk = ops.slice(i, i + MAX_BATCH_OPS);
     const batch = writeBatch(db);
@@ -404,6 +385,7 @@ async function commitWriteOperations(ops: BatchWriteOp[]): Promise<void> {
       }
     }
     await batch.commit();
+    markLocalWrite();
   }
 }
 
@@ -415,11 +397,13 @@ async function ensureLedgerExists(fallbackPeriod = '2026-11'): Promise<void> {
       ledgerConfirmed = true;
       return;
     }
+    markLocalWrite();
     await setDoc(ledgerDocRef(), {
       ledgerId: DEFAULT_LEDGER_ID,
       period: sanitizePeriod(fallbackPeriod),
       updatedAt: serverTimestamp(),
     });
+    markLocalWrite();
     ledgerConfirmed = true;
   } catch {
     // Allow Firestore offline queue or subsequent write handlers to report errors
@@ -429,28 +413,14 @@ async function ensureLedgerExists(fallbackPeriod = '2026-11'): Promise<void> {
 export async function cloudSetPeriod(period: string): Promise<void> {
   const path = `ledgers/${DEFAULT_LEDGER_ID}`;
   try {
+    markLocalWrite();
     await setDoc(ledgerDocRef(), {
       ledgerId: DEFAULT_LEDGER_ID,
       period: sanitizePeriod(period),
       updatedAt: serverTimestamp(),
     });
+    markLocalWrite();
     ledgerConfirmed = true;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function cloudSavePasscodeLock(lock: CloudPasscodeLock): Promise<void> {
-  if (!isValidLockRecord(lock)) return;
-  const path = `ledgers/${DEFAULT_LEDGER_ID}/config/lock`;
-  try {
-    await ensureLedgerExists();
-    await setDoc(lockDocRef(), {
-      salt: lock.salt,
-      passcodeHash: lock.passcodeHash,
-      createdAt: boundedStr(lock.createdAt, 64),
-      updatedAt: serverTimestamp(),
-    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -461,7 +431,9 @@ export async function cloudUpsertProperty(prop: Property): Promise<void> {
   const path = `ledgers/${DEFAULT_LEDGER_ID}/properties/${id}`;
   try {
     await ensureLedgerExists();
+    markLocalWrite();
     await setDoc(doc(propertiesColRef(), id), payload);
+    markLocalWrite();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -498,7 +470,9 @@ export async function cloudUpsertRoom(room: RoomBill): Promise<void> {
   const path = `ledgers/${DEFAULT_LEDGER_ID}/rooms/${id}`;
   try {
     await ensureLedgerExists(room.period);
+    markLocalWrite();
     await setDoc(doc(roomsColRef(), id), payload);
+    markLocalWrite();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -557,7 +531,9 @@ export async function cloudUpsertDeposit(dep: DepositRecord): Promise<void> {
   const path = `ledgers/${DEFAULT_LEDGER_ID}/deposits/${id}`;
   try {
     await ensureLedgerExists();
+    markLocalWrite();
     await setDoc(doc(depositsColRef(), id), payload);
+    markLocalWrite();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -758,12 +734,10 @@ export async function cloudImportCsvScope(params: {
 
 export interface SubscribeCloudLedgerParams {
   localSnapshot: CloudLedgerSnapshot;
-  localLock: CloudPasscodeLock | null;
   onCloudProperties: (properties: Property[]) => void;
   onCloudRooms: (rooms: RoomBill[]) => void;
   onCloudDeposits: (deposits: DepositRecord[]) => void;
   onCloudPeriod: (period: string) => void;
-  onCloudLock: (lock: CloudPasscodeLock) => void;
   onRemoteUpdateToast: (message: string) => void;
   onError: (err: Error) => void;
 }
@@ -782,11 +756,13 @@ export function initializeOrSubscribeCloudLedger(
   };
   let toastTimer: number | null = null;
   const scheduleRemoteToast = () => {
+    if (Date.now() - lastLocalWriteAt < 3000) return;
     if (toastTimer !== null) {
       window.clearTimeout(toastTimer);
     }
     toastTimer = window.setTimeout(() => {
       toastTimer = null;
+      if (Date.now() - lastLocalWriteAt < 3000) return;
       params.onRemoteUpdateToast('ซิงค์ข้อมูลล่าสุดจากอุปกรณ์อื่นอัตโนมัติแล้ว');
     }, 250);
   };
@@ -815,39 +791,6 @@ export function initializeOrSubscribeCloudLedger(
               error,
               OperationType.GET,
               `ledgers/${DEFAULT_LEDGER_ID}`
-            );
-          } catch (wrapped) {
-            params.onError(
-              wrapped instanceof Error ? wrapped : new Error(String(wrapped))
-            );
-          }
-        }
-      )
-    );
-
-    unsubscribers.push(
-      onSnapshot(
-        lockDocRef(),
-        (snap) => {
-          if (cancelled || !snap.exists()) return;
-          const data = snap.data() as Record<string, unknown>;
-          const candidate: CloudPasscodeLock = {
-            salt: typeof data.salt === 'string' ? data.salt : '',
-            passcodeHash:
-              typeof data.passcodeHash === 'string' ? data.passcodeHash : '',
-            createdAt:
-              typeof data.createdAt === 'string' ? data.createdAt : '',
-          };
-          if (isValidLockRecord(candidate)) {
-            params.onCloudLock(candidate);
-          }
-        },
-        (error) => {
-          try {
-            handleFirestoreError(
-              error,
-              OperationType.GET,
-              `ledgers/${DEFAULT_LEDGER_ID}/config/lock`
             );
           } catch (wrapped) {
             params.onError(
@@ -971,19 +914,6 @@ export function initializeOrSubscribeCloudLedger(
           },
         ];
 
-        if (isValidLockRecord(params.localLock)) {
-          seedOps.push({
-            type: 'set',
-            ref: lockDocRef(),
-            data: {
-              salt: params.localLock.salt,
-              passcodeHash: params.localLock.passcodeHash,
-              createdAt: boundedStr(params.localLock.createdAt, 64),
-              updatedAt: serverTimestamp(),
-            },
-          });
-        }
-
         for (const prop of params.localSnapshot.properties) {
           const { id, payload } = toFirestoreProperty(prop);
           seedOps.push({
@@ -1013,21 +943,6 @@ export function initializeOrSubscribeCloudLedger(
         ledgerConfirmed = true;
       } else {
         ledgerConfirmed = true;
-        if (isValidLockRecord(params.localLock)) {
-          try {
-            const lockSnap = await getDocFromServer(lockDocRef());
-            if (!lockSnap.exists() && !cancelled) {
-              await setDoc(lockDocRef(), {
-                salt: params.localLock.salt,
-                passcodeHash: params.localLock.passcodeHash,
-                createdAt: boundedStr(params.localLock.createdAt, 64),
-                updatedAt: serverTimestamp(),
-              });
-            }
-          } catch {
-            // ignore lock seed check error if transient
-          }
-        }
       }
     } catch {
       // Offline or unreachable at startup: attach listeners so Firestore SDK syncs when online

@@ -66,8 +66,6 @@ import { HomeScreen } from './components/HomeScreen';
 import { TenantPortal } from './components/TenantPortal';
 import { AdminCredentialsModal } from './components/AdminCredentialsModal';
 import {
-  applySyncedPasscodeLock,
-  getStoredPasscodeLock,
   hasConfiguredPasscode,
   isRememberedUnlocked,
   lockManagement,
@@ -168,6 +166,8 @@ export default function App() {
     deposits,
     period,
   });
+  const pendingRoomDraftsRef = useRef<Map<string, RoomBill>>(new Map());
+  const pendingRoomTimersRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     viewModeRef.current = viewMode;
@@ -262,16 +262,28 @@ export default function App() {
 
   // Subscribe to real-time cross-device updates from Firestore
   useEffect(() => {
-    return initializeOrSubscribeCloudLedger({
+    const timers = pendingRoomTimersRef.current;
+    const drafts = pendingRoomDraftsRef.current;
+    const unsub = initializeOrSubscribeCloudLedger({
       localSnapshot: initialSnapshotRef.current,
-      localLock: getStoredPasscodeLock(),
       onCloudProperties: (nextProps) => {
         skipNextBroadcastRef.current = true;
         setProperties(nextProps);
       },
       onCloudRooms: (nextRooms) => {
         skipNextBroadcastRef.current = true;
-        setRooms(nextRooms);
+        if (drafts.size === 0) {
+          setRooms(nextRooms);
+          return;
+        }
+        const merged = nextRooms.map((r) => drafts.get(r.id) ?? r);
+        const existingIds = new Set(nextRooms.map((r) => r.id));
+        drafts.forEach((draft, id) => {
+          if (!existingIds.has(id)) {
+            merged.push(draft);
+          }
+        });
+        setRooms(merged);
       },
       onCloudDeposits: (nextDeposits) => {
         skipNextBroadcastRef.current = true;
@@ -287,13 +299,6 @@ export default function App() {
           setPeriod(nextPeriod);
         }
       },
-      onCloudLock: (remoteLock) => {
-        const changed = applySyncedPasscodeLock(remoteLock);
-        if (changed) {
-          setNeedsSetup(!hasConfiguredPasscode());
-          setIsUnlocked(isRememberedUnlocked());
-        }
-      },
       onRemoteUpdateToast: (message) => {
         setSyncNotice({ type: 'success', text: message });
       },
@@ -304,6 +309,11 @@ export default function App() {
         });
       },
     });
+    return () => {
+      unsub();
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+    };
   }, []);
 
   const syncCloudWrite = (task: Promise<void>) => {
@@ -409,16 +419,63 @@ export default function App() {
   };
 
   const handleUpdateRoom = (roomId: string, patch: Partial<RoomBill>) => {
-    const target = rooms.find((r) => r.id === roomId);
+    const target =
+      pendingRoomDraftsRef.current.get(roomId) ||
+      rooms.find((r) => r.id === roomId);
     if (!target) return;
     const updated: RoomBill = { ...target, ...patch };
     setRooms((prev) =>
-      prev.map((r) => (r.id === roomId ? { ...r, ...patch } : r))
+      prev.map((r) => (r.id === roomId ? updated : r))
     );
-    syncCloudWrite(cloudUpsertRoom(updated));
+
+    const existingTimer = pendingRoomTimersRef.current.get(roomId);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      pendingRoomTimersRef.current.delete(roomId);
+    }
+
+    const isImmediateAction = 'paymentStatus' in patch;
+    if (isImmediateAction) {
+      pendingRoomDraftsRef.current.delete(roomId);
+      syncCloudWrite(cloudUpsertRoom(updated));
+      return;
+    }
+
+    pendingRoomDraftsRef.current.set(roomId, updated);
+    const timer = window.setTimeout(() => {
+      pendingRoomTimersRef.current.delete(roomId);
+      const latest = pendingRoomDraftsRef.current.get(roomId);
+      if (!latest) return;
+      void cloudUpsertRoom(latest)
+        .then(() => {
+          if (pendingRoomDraftsRef.current.get(roomId) === latest) {
+            pendingRoomDraftsRef.current.delete(roomId);
+          }
+        })
+        .catch(() => {
+          if (pendingRoomDraftsRef.current.get(roomId) === latest) {
+            pendingRoomDraftsRef.current.delete(roomId);
+          }
+          setSyncNotice({
+            type: 'error',
+            text: 'ไม่สามารถซิงค์ข้อมูลขึ้นคลาวด์ได้ชั่วคราว กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ต',
+          });
+        });
+    }, 450);
+    pendingRoomTimersRef.current.set(roomId, timer);
+  };
+
+  const clearPendingRoomDraft = (roomId: string) => {
+    const existingTimer = pendingRoomTimersRef.current.get(roomId);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      pendingRoomTimersRef.current.delete(roomId);
+    }
+    pendingRoomDraftsRef.current.delete(roomId);
   };
 
   const handleBulkUpdateStatus = (roomIds: string[], status: PaymentStatus) => {
+    roomIds.forEach(clearPendingRoomDraft);
     const idSet = new Set(roomIds);
     const today = new Date().toISOString().slice(0, 10);
     const updatedList: RoomBill[] = rooms
@@ -443,6 +500,7 @@ export default function App() {
   };
 
   const handleSettleRoomIds = (roomIds: string[]) => {
+    roomIds.forEach(clearPendingRoomDraft);
     const idSet = new Set(roomIds);
     const today = new Date().toISOString().slice(0, 10);
     const updatedList: RoomBill[] = rooms
@@ -474,6 +532,7 @@ export default function App() {
       id: toSafeDocId(saved.id, 'room'),
       propertyId: toSafeDocId(saved.propertyId, 'prop'),
     };
+    clearPendingRoomDraft(normalized.id);
     setRooms((prev) => {
       const exists = prev.some((r) => r.id === normalized.id);
       if (exists) {
@@ -489,6 +548,7 @@ export default function App() {
   const handleDeleteRoomConfirm = () => {
     if (!deleteTargetRoom) return;
     const targetId = deleteTargetRoom.id;
+    clearPendingRoomDraft(targetId);
     setRooms((prev) => prev.filter((r) => r.id !== targetId));
     syncCloudWrite(cloudDeleteRoom(targetId));
     setDeleteTargetRoom(null);
@@ -524,6 +584,7 @@ export default function App() {
     const childRoomIds = rooms
       .filter((r) => r.propertyId === targetId)
       .map((r) => r.id);
+    childRoomIds.forEach(clearPendingRoomDraft);
     const childDepositIds = deposits
       .filter((d) => d.propertyId === targetId)
       .map((d) => d.id);

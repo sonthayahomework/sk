@@ -1,6 +1,8 @@
 {
-  "name": "SKLedger — ระบบบริหารค่าห้องหอพักหลายแห่ง",
-  "description": "ระบบบริหารจัดการค่าเช่าห้องพัก คำนวณมิเตอร์น้ำ-ไฟ มัดจำ ค้างชำระ ออกใบเสร็จ A4 และสำรองข้อมูล Export/Import สำหรับหอพักหลายแห่ง",
+  "name": "Remix DormLedger — บริหารค่าห้องหอพักหลายแห่ง",
+  "description": "ระบบบริหารจัดการค่าเช่าห้องพัก มิเตอร์น้ำ-ไฟหลายหอพัก พร้อมระบบออกใบเสร็จรับเงินและซิงค์ข้อมูลกับ Google Sheets",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

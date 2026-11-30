@@ -23,34 +23,6 @@
       },
       "required": ["ledgerId", "period", "updatedAt"]
     },
-    "PasscodeLock": {
-      "title": "PasscodeLock",
-      "description": "Salted PBKDF2-SHA256 passcode verifier synced across management devices.",
-      "type": "object",
-      "properties": {
-        "salt": {
-          "type": "string",
-          "minLength": 32,
-          "maxLength": 32,
-          "pattern": "^[0-9a-fA-F]+$"
-        },
-        "passcodeHash": {
-          "type": "string",
-          "minLength": 64,
-          "maxLength": 64,
-          "pattern": "^[0-9a-fA-F]+$"
-        },
-        "createdAt": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["salt", "passcodeHash", "createdAt", "updatedAt"]
-    },
     "Property": {
       "title": "Property",
       "description": "Dormitory building profile and default utility billing settings.",
@@ -175,10 +147,6 @@
     "/ledgers/{ledgerId}": {
       "schema": { "$ref": "#/entities/Ledger" },
       "description": "Shared dormitory ledger document tracking current active period."
-    },
-    "/ledgers/{ledgerId}/config/lock": {
-      "schema": { "$ref": "#/entities/PasscodeLock" },
-      "description": "Salted PBKDF2-SHA256 passcode verifier for management access."
     },
     "/ledgers/{ledgerId}/properties/{propertyId}": {
       "schema": { "$ref": "#/entities/Property" },

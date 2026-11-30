@@ -52,19 +52,6 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
-    function isValidPasscodeLock(data) {
-      return data.keys().hasAll(['salt', 'passcodeHash', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['salt', 'passcodeHash', 'createdAt', 'updatedAt'])
-        && data.salt is string
-        && data.salt.size() == 32
-        && data.salt.matches('^[0-9a-fA-F]+$')
-        && data.passcodeHash is string
-        && data.passcodeHash.size() == 64
-        && data.passcodeHash.matches('^[0-9a-fA-F]+$')
-        && isNonEmptyStr(data.createdAt, 64)
-        && data.updatedAt == request.time;
-    }
-
     function isValidProperty(data, propertyId) {
       return data.keys().hasAll([
           'id', 'name', 'address', 'phone', 'bankInfo', 'receiverName',
@@ -167,7 +154,7 @@ service cloud.firestore {
       allow get: if request.time != null;
     }
 
-    // Shared dormitory ledger workspace
+    // Shared dormitory ledger workspace (passcodes are strictly frontend-only)
     match /ledgers/{ledgerId} {
       allow get: if isValidId(ledgerId);
       allow list: if false;
@@ -178,24 +165,9 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['period', 'updatedAt']);
       allow delete: if false;
 
-      match /config/lock {
-        allow get: if isValidId(ledgerId) && ledgerExists(ledgerId);
-        allow list: if false;
-        allow create: if isValidId(ledgerId)
-          && ledgerExistsAfter(ledgerId)
-          && !exists(/databases/$(database)/documents/ledgers/$(ledgerId)/config/lock)
-          && isValidPasscodeLock(incoming());
-        allow update: if isValidId(ledgerId)
-          && ledgerExists(ledgerId)
-          && isValidPasscodeLock(incoming())
-          && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'passcodeHash', 'updatedAt']);
-        allow delete: if false;
-      }
-
       match /properties/{propertyId} {
         allow get: if isValidId(ledgerId) && isValidId(propertyId) && ledgerExists(ledgerId);
-        allow list: if isValidId(ledgerId) && resource.data.id is string;
+        allow list: if isValidId(ledgerId) && request.time != null;
         allow create: if isValidId(ledgerId) && isValidId(propertyId) && ledgerExistsAfter(ledgerId)
           && isValidProperty(incoming(), propertyId);
         allow update: if isValidId(ledgerId) && isValidId(propertyId) && ledgerExists(ledgerId)
@@ -211,7 +183,7 @@ service cloud.firestore {
 
       match /rooms/{roomId} {
         allow get: if isValidId(ledgerId) && isValidId(roomId) && ledgerExists(ledgerId);
-        allow list: if isValidId(ledgerId) && resource.data.propertyId is string;
+        allow list: if isValidId(ledgerId) && request.time != null;
         allow create: if isValidId(ledgerId) && isValidId(roomId) && ledgerExistsAfter(ledgerId)
           && isValidRoomBill(incoming(), roomId);
         allow update: if isValidId(ledgerId) && isValidId(roomId) && ledgerExists(ledgerId)
@@ -229,7 +201,7 @@ service cloud.firestore {
 
       match /deposits/{depositId} {
         allow get: if isValidId(ledgerId) && isValidId(depositId) && ledgerExists(ledgerId);
-        allow list: if isValidId(ledgerId) && resource.data.propertyId is string;
+        allow list: if isValidId(ledgerId) && request.time != null;
         allow create: if isValidId(ledgerId) && isValidId(depositId) && ledgerExistsAfter(ledgerId)
           && isValidDepositRecord(incoming(), depositId);
         allow update: if isValidId(ledgerId) && isValidId(depositId) && ledgerExists(ledgerId)
