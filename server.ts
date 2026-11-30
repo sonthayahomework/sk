@@ -13,7 +13,7 @@ const SESSION_COOKIE_NAME = 'skledger_session';
 const SESSION_SECRET =
   process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SHORT_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
-const REMEMBER_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const REMEMBER_TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 const revokedTokens = new Set<string>();
 
 interface StoredAdminAuth {
@@ -21,6 +21,7 @@ interface StoredAdminAuth {
   salt: string;
   passwordHash: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 interface TokenPayload {
@@ -30,8 +31,8 @@ interface TokenPayload {
 }
 
 function getEnvCredentials(): { adminId: string; password: string } | null {
-  const adminId = (process.env.ADMIN_ID || 'Sonthaya').trim();
-  const password = process.env.ADMIN_PASSWORD || '580231';
+  const adminId = (process.env.ADMIN_ID || '').trim();
+  const password = process.env.ADMIN_PASSWORD || '';
   if (adminId.length > 0 && password.length > 0) {
     return { adminId, password };
   }
@@ -66,7 +67,7 @@ function hashPasswordScrypt(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 64).toString('hex');
 }
 
-function signSessionToken(adminId: string, ttlMs = SHORT_TOKEN_TTL_MS): string {
+function signSessionToken(adminId: string, ttlMs = REMEMBER_TOKEN_TTL_MS): string {
   const payload: TokenPayload = {
     sub: adminId,
     exp: Date.now() + ttlMs,
@@ -151,20 +152,39 @@ function extractCookieToken(req: Request): string | null {
   return cookies[SESSION_COOKIE_NAME] || null;
 }
 
-function setPersistentSessionCookie(res: Response, token: string): void {
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  if (typeof forwardedProto === 'string') {
+    return forwardedProto.split(',')[0].trim().toLowerCase() === 'https';
+  }
+  return false;
+}
+
+function setPersistentSessionCookie(
+  req: Request,
+  res: Response,
+  token: string
+): void {
   const maxAgeSec = Math.floor(REMEMBER_TOKEN_TTL_MS / 1000);
+  const attrs = isHttpsRequest(req)
+    ? 'HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'HttpOnly; SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(
       token
-    )}; Max-Age=${maxAgeSec}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned`
+    )}; Max-Age=${maxAgeSec}; Path=/; ${attrs}`
   );
 }
 
-function clearSessionCookie(res: Response): void {
+function clearSessionCookie(req: Request, res: Response): void {
+  const attrs = isHttpsRequest(req)
+    ? 'HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'HttpOnly; SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${SESSION_COOKIE_NAME}=; Max-Age=0; Path=/; ${attrs}`
   );
 }
 
@@ -203,11 +223,23 @@ async function startServer() {
     const candidateToken = bearerToken || cookieToken;
     const verified = candidateToken ? verifySessionToken(candidateToken) : null;
 
+    let responseToken = verified ? candidateToken : null;
+    if (verified && cookieToken) {
+      const remaining = verified.exp - Date.now();
+      if (remaining < REMEMBER_TOKEN_TTL_MS / 2) {
+        responseToken = signSessionToken(verified.sub, REMEMBER_TOKEN_TTL_MS);
+      }
+      if (responseToken) {
+        setPersistentSessionCookie(req, res, responseToken);
+      }
+    }
+
     res.json({
       needsSetup,
+      envManaged: Boolean(envCreds),
       authenticated: Boolean(verified),
       adminId: verified?.sub || null,
-      token: verified ? candidateToken : null,
+      token: responseToken,
     });
   });
 
@@ -233,7 +265,7 @@ async function startServer() {
     };
     const adminId = typeof body?.adminId === 'string' ? body.adminId.trim() : '';
     const password = typeof body?.password === 'string' ? body.password : '';
-    const rememberMe = Boolean(body?.rememberMe);
+    const rememberMe = body?.rememberMe !== false;
 
     if (adminId.length < 2 || adminId.length > 64) {
       res.status(400).json({
@@ -274,9 +306,9 @@ async function startServer() {
     const ttl = rememberMe ? REMEMBER_TOKEN_TTL_MS : SHORT_TOKEN_TTL_MS;
     const token = signSessionToken(adminId, ttl);
     if (rememberMe) {
-      setPersistentSessionCookie(res, token);
+      setPersistentSessionCookie(req, res, token);
     } else {
-      clearSessionCookie(res);
+      clearSessionCookie(req, res);
     }
     res.status(201).json({ token, adminId });
   });
@@ -294,7 +326,7 @@ async function startServer() {
     };
     const adminId = typeof body?.adminId === 'string' ? body.adminId.trim() : '';
     const password = typeof body?.password === 'string' ? body.password : '';
-    const rememberMe = Boolean(body?.rememberMe);
+    const rememberMe = body?.rememberMe !== false;
 
     if (!adminId || !password) {
       res.status(400).json({ error: 'กรุณากรอก Admin ID และรหัสผ่านให้ครบถ้วน' });
@@ -312,9 +344,9 @@ async function startServer() {
       const ttl = rememberMe ? REMEMBER_TOKEN_TTL_MS : SHORT_TOKEN_TTL_MS;
       const token = signSessionToken(envCreds.adminId, ttl);
       if (rememberMe) {
-        setPersistentSessionCookie(res, token);
+        setPersistentSessionCookie(req, res, token);
       } else {
-        clearSessionCookie(res);
+        clearSessionCookie(req, res);
       }
       res.json({ token, adminId: envCreds.adminId });
       return;
@@ -345,19 +377,129 @@ async function startServer() {
     const ttl = rememberMe ? REMEMBER_TOKEN_TTL_MS : SHORT_TOKEN_TTL_MS;
     const token = signSessionToken(stored.adminId, ttl);
     if (rememberMe) {
-      setPersistentSessionCookie(res, token);
+      setPersistentSessionCookie(req, res, token);
     } else {
-      clearSessionCookie(res);
+      clearSessionCookie(req, res);
     }
     res.json({ token, adminId: stored.adminId });
   });
 
+  app.post('/api/auth/credentials', (req: Request, res: Response) => {
+    if (!verifyMutationOrigin(req)) {
+      res.status(403).json({ error: 'ไม่อนุญาตให้ส่งคำขอข้ามโดเมน' });
+      return;
+    }
+
+    const currentToken = extractBearerToken(req) || extractCookieToken(req);
+    const verified = currentToken ? verifySessionToken(currentToken) : null;
+    if (!verified) {
+      res.status(401).json({ error: 'ไม่ได้เข้าสู่ระบบหรือเซสชันหมดอายุ' });
+      return;
+    }
+
+    const envCreds = getEnvCredentials();
+    if (envCreds) {
+      res.status(409).json({
+        error:
+          'บัญชีผู้ดูแลถูกกำหนดผ่านค่าแวดล้อมเซิร์ฟเวอร์ (ADMIN_ID / ADMIN_PASSWORD) กรุณาแก้ไขในการตั้งค่า Secrets',
+      });
+      return;
+    }
+
+    const stored = readStoredAdminAuth();
+    if (!stored) {
+      res.status(404).json({
+        error: 'ไม่พบข้อมูลบัญชีผู้ดูแลระบบ กรุณาตั้งค่าผู้ดูแลระบบใหม่',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      currentPassword?: unknown;
+      newAdminId?: unknown;
+      newPassword?: unknown;
+      rememberMe?: unknown;
+    };
+    const currentPassword =
+      typeof body?.currentPassword === 'string' ? body.currentPassword : '';
+    const newAdminId =
+      typeof body?.newAdminId === 'string' ? body.newAdminId.trim() : '';
+    const newPassword =
+      typeof body?.newPassword === 'string' ? body.newPassword : '';
+    const rememberMe = body?.rememberMe !== false;
+
+    if (!currentPassword) {
+      res.status(400).json({ error: 'กรุณากรอกรหัสผ่านเดิมเพื่อยืนยันตัวตน' });
+      return;
+    }
+
+    const candidateHashHex = hashPasswordScrypt(currentPassword, stored.salt);
+    const storedHashBuf = Buffer.from(stored.passwordHash, 'hex');
+    const candidateBuf = Buffer.from(candidateHashHex, 'hex');
+    const passOk =
+      storedHashBuf.length === candidateBuf.length &&
+      crypto.timingSafeEqual(storedHashBuf, candidateBuf);
+
+    if (!passOk) {
+      res.status(401).json({ error: 'รหัสผ่านเดิมไม่ถูกต้อง' });
+      return;
+    }
+
+    if (newAdminId.length < 2 || newAdminId.length > 64) {
+      res.status(400).json({
+        error: 'กรุณาระบุ Admin ID ใหม่ความยาว 2–64 ตัวอักษร',
+      });
+      return;
+    }
+    if (newPassword.length < 4 || newPassword.length > 128) {
+      res.status(400).json({
+        error: 'กรุณาระบุรหัสผ่านใหม่ความยาว 4–128 ตัวอักษร',
+      });
+      return;
+    }
+
+    const newSalt = crypto.randomBytes(16).toString('hex');
+    const newHash = hashPasswordScrypt(newPassword, newSalt);
+    const updatedRecord: StoredAdminAuth = {
+      adminId: newAdminId,
+      salt: newSalt,
+      passwordHash: newHash,
+      createdAt: stored.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(AUTH_FILE, JSON.stringify(updatedRecord, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+    } catch {
+      res.status(500).json({ error: 'ไม่สามารถบันทึกข้อมูลผู้ดูแลใหม่ได้' });
+      return;
+    }
+
+    if (currentToken) revokedTokens.add(currentToken);
+    const ttl = rememberMe ? REMEMBER_TOKEN_TTL_MS : SHORT_TOKEN_TTL_MS;
+    const nextToken = signSessionToken(newAdminId, ttl);
+    if (rememberMe) {
+      setPersistentSessionCookie(req, res, nextToken);
+    } else {
+      clearSessionCookie(req, res);
+    }
+    res.json({ token: nextToken, adminId: newAdminId });
+  });
+
   app.get('/api/auth/me', (req: Request, res: Response) => {
-    const token = extractBearerToken(req) || extractCookieToken(req);
+    const cookieToken = extractCookieToken(req);
+    const token = extractBearerToken(req) || cookieToken;
     const verified = token ? verifySessionToken(token) : null;
     if (!verified) {
       res.status(401).json({ error: 'ไม่ได้เข้าสู่ระบบหรือเซสชันหมดอายุ' });
       return;
+    }
+    if (cookieToken) {
+      setPersistentSessionCookie(req, res, cookieToken);
     }
     res.json({ adminId: verified.sub });
   });
@@ -371,7 +513,7 @@ async function startServer() {
     const cookieToken = extractCookieToken(req);
     if (bearer) revokedTokens.add(bearer);
     if (cookieToken) revokedTokens.add(cookieToken);
-    clearSessionCookie(res);
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 

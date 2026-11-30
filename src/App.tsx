@@ -9,6 +9,7 @@ import {
   Download,
   FileText,
   FolderArchive,
+  KeyRound,
   Layers,
   LogOut,
   Menu,
@@ -61,6 +62,7 @@ import { PropertyModal } from './components/PropertyModal';
 import { RoomModal } from './components/RoomModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { LoginScreen } from './components/LoginScreen';
+import { AdminCredentialsModal } from './components/AdminCredentialsModal';
 
 type ActiveTab = 'billing' | 'arrears' | 'deposits' | 'overview' | 'receipts' | 'backup';
 type ThemeMode = 'dark' | 'light';
@@ -108,8 +110,11 @@ export default function App() {
   // Admin Auth State (token held strictly in React state memory)
   const [authChecked, setAuthChecked] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [envManaged, setEnvManaged] = useState(false);
+  const [authBackendUnavailable, setAuthBackendUnavailable] = useState(false);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [adminId, setAdminId] = useState<string | null>(null);
+  const [adminCredentialsModalOpen, setAdminCredentialsModalOpen] = useState(false);
 
   const [properties, setProperties] = useState<Property[]>(() =>
     loadFromStorage(STORAGE_KEYS.PROPERTIES, INITIAL_PROPERTIES)
@@ -166,10 +171,18 @@ export default function App() {
     fetch('/api/auth/status', {
       credentials: 'same-origin',
     })
-      .then((res) => res.json())
+      .then(async (res) => {
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          throw new Error('Auth API unavailable');
+        }
+        return res.json();
+      })
       .then((data) => {
         if (!active) return;
+        setAuthBackendUnavailable(false);
         setNeedsSetup(Boolean(data?.needsSetup));
+        setEnvManaged(Boolean(data?.envManaged));
         if (
           data?.authenticated &&
           typeof data?.token === 'string' &&
@@ -182,6 +195,7 @@ export default function App() {
       })
       .catch(() => {
         if (!active) return;
+        setAuthBackendUnavailable(true);
         setAuthChecked(true);
       });
     return () => {
@@ -586,6 +600,7 @@ export default function App() {
     return (
       <LoginScreen
         needsSetup={needsSetup}
+        backendUnavailable={authBackendUnavailable}
         theme={theme}
         onToggleTheme={toggleTheme}
         onAuthSuccess={handleAuthSuccess}
@@ -763,15 +778,31 @@ export default function App() {
               {adminId || 'Admin'}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-            title="ออกจากระบบ"
-          >
-            <LogOut className="h-3 w-3" />
-            <span>ออก</span>
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {!envManaged && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminCredentialsModalOpen(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/60 whitespace-nowrap"
+                title="ตั้งค่า Admin ID และรหัสผ่านใหม่"
+              >
+                <KeyRound className="h-3 w-3" />
+                <span>ตั้งรหัส</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 whitespace-nowrap"
+              title="ออกจากระบบ"
+            >
+              <LogOut className="h-3 w-3" />
+              <span>ออก</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -1380,6 +1411,14 @@ export default function App() {
         confirmLabel="ยืนยันยกยอดมิเตอร์"
         onCancel={() => setCarryOverConfirmOpen(false)}
         onConfirm={handleCarryOverMeters}
+      />
+
+      <AdminCredentialsModal
+        open={adminCredentialsModalOpen}
+        currentAdminId={adminId || ''}
+        authToken={authToken}
+        onSuccess={handleAuthSuccess}
+        onClose={() => setAdminCredentialsModalOpen(false)}
       />
     </div>
   );
