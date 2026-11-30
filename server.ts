@@ -30,8 +30,8 @@ interface TokenPayload {
 }
 
 function getEnvCredentials(): { adminId: string; password: string } | null {
-  const adminId = (process.env.ADMIN_ID || '').trim();
-  const password = process.env.ADMIN_PASSWORD || '';
+  const adminId = (process.env.ADMIN_ID || 'Sonthaya').trim();
+  const password = process.env.ADMIN_PASSWORD || '580231';
   if (adminId.length > 0 && password.length > 0) {
     return { adminId, password };
   }
