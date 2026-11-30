@@ -1,0 +1,281 @@
+const LOCK_STORAGE_KEY = 'skledger_manage_lock_v1';
+const REMEMBER_STORAGE_KEY = 'skledger_manage_remember_v1';
+const REMEMBER_TTL_MS = 180 * 24 * 60 * 60 * 1000;
+const PBKDF2_ITERATIONS = 100_000;
+
+interface StoredPasscodeLock {
+  salt: string;
+  passcodeHash: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+interface StoredRememberState {
+  unlocked: true;
+  unlockedAt: number;
+  expiresAt: number;
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function fromHex(hex: string): Uint8Array<ArrayBuffer> | null {
+  if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const out = new Uint8Array(new ArrayBuffer(hex.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+async function hashPasscodePbkdf2(
+  passcode: string,
+  saltHex: string
+): Promise<string> {
+  if (!window.crypto?.subtle) {
+    throw new Error('เบราว์เซอร์ไม่รองรับ Web Crypto (ต้องใช้งานผ่าน HTTPS หรือ localhost)');
+  }
+  const saltBytes = fromHex(saltHex);
+  if (!saltBytes) throw new Error('Invalid salt');
+
+  const keyMaterial = await window.crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(passcode),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+
+  const derived = await window.crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes,
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+
+  return toHex(new Uint8Array(derived));
+}
+
+function readStoredLock(): StoredPasscodeLock | null {
+  try {
+    const raw = localStorage.getItem(LOCK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredPasscodeLock;
+    if (
+      typeof parsed?.salt === 'string' &&
+      typeof parsed?.passcodeHash === 'string'
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function persistRememberState(rememberMe: boolean): void {
+  try {
+    if (!rememberMe) {
+      localStorage.removeItem(REMEMBER_STORAGE_KEY);
+      return;
+    }
+    const now = Date.now();
+    const state: StoredRememberState = {
+      unlocked: true,
+      unlockedAt: now,
+      expiresAt: now + REMEMBER_TTL_MS,
+    };
+    localStorage.setItem(REMEMBER_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function hasConfiguredPasscode(): boolean {
+  return Boolean(readStoredLock());
+}
+
+export function isRememberedUnlocked(): boolean {
+  if (!readStoredLock()) return false;
+  try {
+    const raw = localStorage.getItem(REMEMBER_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as StoredRememberState;
+    if (
+      parsed?.unlocked === true &&
+      typeof parsed?.expiresAt === 'number' &&
+      parsed.expiresAt > Date.now()
+    ) {
+      // Slide expiration window forward on active visit
+      persistRememberState(true);
+      return true;
+    }
+    localStorage.removeItem(REMEMBER_STORAGE_KEY);
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function setupPasscode(
+  passcode: string,
+  rememberMe: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  if (readStoredLock()) {
+    return {
+      ok: false,
+      error: 'รหัสผ่านระบบจัดการถูกตั้งค่าไว้แล้ว กรุณากรอกรหัสผ่านเพื่อเข้าใช้งาน',
+    };
+  }
+  if (passcode.length < 4 || passcode.length > 128) {
+    return {
+      ok: false,
+      error: 'กรุณากำหนดรหัสผ่านความยาว 4–128 ตัวอักษร',
+    };
+  }
+
+  try {
+    const salt = toHex(
+      window.crypto.getRandomValues(new Uint8Array(new ArrayBuffer(16)))
+    );
+    const passcodeHash = await hashPasscodePbkdf2(passcode, salt);
+    const record: StoredPasscodeLock = {
+      salt,
+      passcodeHash,
+      createdAt: new Date().toISOString(),
+    };
+    localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(record));
+    persistRememberState(rememberMe);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'ไม่สามารถบันทึกรหัสผ่านลงเบราว์เซอร์ได้',
+    };
+  }
+}
+
+export async function verifyPasscode(
+  passcode: string,
+  rememberMe: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const stored = readStoredLock();
+  if (!stored) {
+    return {
+      ok: false,
+      error: 'ยังไม่ได้ตั้งค่ารหัสผ่านระบบจัดการ กรุณากำหนดรหัสผ่านก่อน',
+    };
+  }
+  if (!passcode) {
+    return { ok: false, error: 'กรุณากรอกรหัสผ่านระบบจัดการ' };
+  }
+
+  try {
+    const candidateHash = await hashPasscodePbkdf2(passcode, stored.salt);
+    const storedBytes = fromHex(stored.passcodeHash);
+    const candidateBytes = fromHex(candidateHash);
+    const match =
+      Boolean(storedBytes && candidateBytes) &&
+      timingSafeEqualBytes(storedBytes!, candidateBytes!);
+
+    if (!match) {
+      return { ok: false, error: 'รหัสผ่านไม่ถูกต้อง' };
+    }
+
+    persistRememberState(rememberMe);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'ไม่สามารถตรวจสอบรหัสผ่านได้',
+    };
+  }
+}
+
+export async function changePasscode(
+  currentPasscode: string,
+  newPasscode: string,
+  rememberMe: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const stored = readStoredLock();
+  if (!stored) {
+    return {
+      ok: false,
+      error: 'ไม่พบข้อมูลรหัสผ่านเดิมในระบบ',
+    };
+  }
+  if (!currentPasscode) {
+    return { ok: false, error: 'กรุณากรอกรหัสผ่านเดิมเพื่อยืนยัน' };
+  }
+  if (newPasscode.length < 4 || newPasscode.length > 128) {
+    return {
+      ok: false,
+      error: 'กรุณาระบุรหัสผ่านใหม่ความยาว 4–128 ตัวอักษร',
+    };
+  }
+
+  try {
+    const currentHash = await hashPasscodePbkdf2(currentPasscode, stored.salt);
+    const storedBytes = fromHex(stored.passcodeHash);
+    const currentBytes = fromHex(currentHash);
+    const match =
+      Boolean(storedBytes && currentBytes) &&
+      timingSafeEqualBytes(storedBytes!, currentBytes!);
+
+    if (!match) {
+      return { ok: false, error: 'รหัสผ่านเดิมไม่ถูกต้อง' };
+    }
+
+    const newSalt = toHex(
+      window.crypto.getRandomValues(new Uint8Array(new ArrayBuffer(16)))
+    );
+    const newHash = await hashPasscodePbkdf2(newPasscode, newSalt);
+    const updated: StoredPasscodeLock = {
+      salt: newSalt,
+      passcodeHash: newHash,
+      createdAt: stored.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(updated));
+    persistRememberState(rememberMe);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'ไม่สามารถบันทึกรหัสผ่านใหม่ได้',
+    };
+  }
+}
+
+export function lockManagement(): void {
+  try {
+    localStorage.removeItem(REMEMBER_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}

@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  AlertCircle,
   ArrowRight,
   Building2,
   CheckCircle2,
@@ -15,37 +14,34 @@ import {
   Sun,
   Users,
 } from 'lucide-react';
+import { setupPasscode, verifyPasscode } from '../utils/passcodeAuth';
 
 const REMEMBER_PREF_KEY = 'skledger_remember_pref_v1';
 
 interface HomeScreenProps {
   needsSetup: boolean;
-  isAuthenticated: boolean;
-  backendUnavailable?: boolean;
-  missingCloudflareConfig?: boolean;
+  isUnlocked: boolean;
   propertyCount: number;
   roomCount: number;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onEnterTenant: () => void;
   onEnterManage: () => void;
-  onAuthSuccess: (token: string) => void;
-  onLogout: () => void;
+  onUnlockSuccess: () => void;
+  onLockManage: () => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   needsSetup,
-  isAuthenticated,
-  backendUnavailable = false,
-  missingCloudflareConfig = false,
+  isUnlocked,
   propertyCount,
   roomCount,
   theme,
   onToggleTheme,
   onEnterTenant,
   onEnterManage,
-  onAuthSuccess,
-  onLogout,
+  onUnlockSuccess,
+  onLockManage,
 }) => {
   const [passcode, setPasscode] = useState('');
   const [confirmPasscode, setConfirmPasscode] = useState('');
@@ -77,43 +73,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
     setLoading(true);
     try {
-      const endpoint = needsSetup ? '/api/auth/setup' : '/api/auth/login';
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'SKLedger',
-        },
-        body: JSON.stringify({ passcode, rememberMe }),
-      });
+      const result = needsSetup
+        ? await setupPasscode(passcode, rememberMe)
+        : await verifyPasscode(passcode, rememberMe);
 
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        setError(
-          'ไม่พบบริการยืนยันตัวตนฝั่งเซิร์ฟเวอร์ (กรุณาเปิดผ่าน Cloud Run หรือรัน npm start)'
-        );
+      if (!result.ok) {
+        setError(result.error || 'รหัสผ่านไม่ถูกต้อง');
         return;
       }
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data?.error || 'รหัสผ่านไม่ถูกต้อง');
-        return;
+      try {
+        localStorage.setItem(REMEMBER_PREF_KEY, String(rememberMe));
+      } catch {
+        // ignore storage errors
       }
-
-      if (typeof data?.token === 'string') {
-        try {
-          localStorage.setItem(REMEMBER_PREF_KEY, String(rememberMe));
-        } catch {
-          // ignore storage errors
-        }
-        onAuthSuccess(data.token);
-      } else {
-        setError('การตอบกลับจากเซิร์ฟเวอร์ไม่ถูกต้อง');
-      }
-    } catch {
-      setError('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อตรวจสอบรหัสได้');
+      setPasscode('');
+      setConfirmPasscode('');
+      onUnlockSuccess();
     } finally {
       setLoading(false);
     }
@@ -164,7 +140,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               เลือกโหมดเข้าใช้งาน
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              ดูแลทั้งหมด {propertyCount} หอพัก · {roomCount} รายการบิลในระบบ
+              ดูแลทั้งหมด {propertyCount} หอพัก · {roomCount} รายการบิลในเครื่องนี้
             </p>
           </div>
 
@@ -212,7 +188,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </button>
             </section>
 
-            {/* Management Card - Passcode Only */}
+            {/* Management Card - Pure Frontend Passcode Lock */}
             <section className="flex flex-col justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-2">
@@ -221,12 +197,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </div>
                   <span
                     className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
-                      isAuthenticated
+                      isUnlocked
                         ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800 text-teal-700 dark:text-teal-300'
                         : 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
                     }`}
                   >
-                    {isAuthenticated ? 'จำรหัสผ่านไว้แล้ว' : 'ใช้รหัสผ่านระบบจัดการ'}
+                    {isUnlocked ? 'จำรหัสผ่านไว้แล้ว' : 'ใช้รหัสผ่านระบบจัดการ'}
                   </span>
                 </div>
 
@@ -235,41 +211,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     สำหรับจัดการหอพัก
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {isAuthenticated
+                    {isUnlocked
                       ? 'ระบบจดจำรหัสผ่านของคุณไว้แล้ว สามารถกดเข้าสู่หน้าจัดการบิล มิเตอร์ มัดจำ และพิมพ์ใบเสร็จรวม A4 ได้ทันที'
                       : needsSetup
-                      ? 'ตั้งรหัสผ่านสำหรับเข้าใช้งานโหมดจัดการครั้งแรก (ไม่ต้องใช้ชื่อผู้ใช้)'
+                      ? 'ตั้งรหัสผ่านสำหรับเข้าใช้งานโหมดจัดการครั้งแรกบนเบราว์เซอร์นี้ (ไม่ต้องใช้ชื่อผู้ใช้)'
                       : 'กรอกรหัสผ่านระบบจัดการเพื่อแก้ไขบิล จดมิเตอร์ รับชำระ และสำรองข้อมูล'}
                   </p>
                 </div>
 
-                {backendUnavailable && !isAuthenticated && (
-                  <div className="flex items-start gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                    <span>
-                      ไม่พบบริการ API สำหรับตรวจรหัส กรุณา Deploy ด้วย Cloudflare Pages (พร้อมโฟลเดอร์ <code className="font-mono">functions/</code>) หรือรัน <code className="font-mono">npm start</code>
-                    </span>
-                  </div>
-                )}
-
-                {missingCloudflareConfig && !isAuthenticated && (
-                  <div className="flex items-start gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
-                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                    <span>
-                      รันบน Cloudflare Pages แล้ว! กรุณาตั้งค่าตัวแปร <code className="font-mono font-semibold">MANAGEMENT_PASSCODE</code> และ <code className="font-mono font-semibold">SESSION_SECRET</code> ใน Cloudflare Pages → Settings → Variables and Secrets แล้ว Deploy ใหม่
-                    </span>
-                  </div>
-                )}
-
-                {isAuthenticated ? (
+                {isUnlocked ? (
                   <div className="rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/40 p-3.5 flex items-center gap-2.5 text-xs text-teal-800 dark:text-teal-200">
                     <ShieldCheck className="h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400" />
-                    <span>ยืนยันสิทธิ์ผู้ดูแลเรียบร้อยแล้ว ไม่ต้องกรอกรหัสซ้ำ</span>
+                    <span>ยืนยันรหัสผ่านเรียบร้อยแล้ว ไม่ต้องกรอกซ้ำ</span>
                   </div>
                 ) : (
                   <form
                     id="manage-unlock-form"
-                    method="post"
                     autoComplete="on"
                     onSubmit={handleSubmit}
                     className="space-y-3"
@@ -357,7 +314,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 )}
               </div>
 
-              {isAuthenticated ? (
+              {isUnlocked ? (
                 <div className="mt-6 space-y-2">
                   <button
                     type="button"
@@ -369,7 +326,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={onLogout}
+                    onClick={onLockManage}
                     className="w-full text-center text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 py-1"
                   >
                     ล็อกโหมดจัดการ (ล้างการจำรหัสบนเครื่องนี้)

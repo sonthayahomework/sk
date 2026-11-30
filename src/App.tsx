@@ -64,6 +64,11 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { HomeScreen } from './components/HomeScreen';
 import { TenantPortal } from './components/TenantPortal';
 import { AdminCredentialsModal } from './components/AdminCredentialsModal';
+import {
+  hasConfiguredPasscode,
+  isRememberedUnlocked,
+  lockManagement,
+} from './utils/passcodeAuth';
 
 type ActiveTab = 'billing' | 'arrears' | 'deposits' | 'overview' | 'receipts' | 'backup';
 type ThemeMode = 'dark' | 'light';
@@ -109,14 +114,10 @@ export default function App() {
     }
   });
 
-  // View & Management Auth State (token held strictly in React state memory)
+  // View & Pure Frontend Management Lock State
   const [viewMode, setViewMode] = useState<AppViewMode>('home');
-  const [authChecked, setAuthChecked] = useState(false);
-  const [needsSetup, setNeedsSetup] = useState(false);
-  const [envManaged, setEnvManaged] = useState(false);
-  const [authBackendUnavailable, setAuthBackendUnavailable] = useState(false);
-  const [missingCloudflareConfig, setMissingCloudflareConfig] = useState(false);
-  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(() => !hasConfiguredPasscode());
+  const [isUnlocked, setIsUnlocked] = useState(() => isRememberedUnlocked());
   const [adminCredentialsModalOpen, setAdminCredentialsModalOpen] = useState(false);
 
   const [properties, setProperties] = useState<Property[]>(() =>
@@ -168,40 +169,6 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  // Check server-side admin auth status on mount (restores Remember Me session if valid)
-  useEffect(() => {
-    let active = true;
-    fetch('/api/auth/status', {
-      credentials: 'same-origin',
-    })
-      .then(async (res) => {
-        const contentType = res.headers.get('content-type') || '';
-        if (!res.ok || !contentType.includes('application/json')) {
-          throw new Error('Auth API unavailable');
-        }
-        return res.json();
-      })
-      .then((data) => {
-        if (!active) return;
-        setAuthBackendUnavailable(false);
-        setNeedsSetup(Boolean(data?.needsSetup));
-        setEnvManaged(Boolean(data?.envManaged));
-        setMissingCloudflareConfig(Boolean(data?.missingCloudflareConfig));
-        if (data?.authenticated && typeof data?.token === 'string') {
-          setAuthToken(data.token);
-        }
-        setAuthChecked(true);
-      })
-      .catch(() => {
-        if (!active) return;
-        setAuthBackendUnavailable(true);
-        setAuthChecked(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
   // Persist domain data locally
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.PROPERTIES, JSON.stringify(properties));
@@ -219,22 +186,15 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.PERIOD, JSON.stringify(period));
   }, [period]);
 
-  const handleAuthSuccess = (token: string) => {
-    setAuthToken(token);
+  const handleUnlockSuccess = () => {
+    setIsUnlocked(true);
     setNeedsSetup(false);
     setViewMode('manage');
   };
 
-  const handleLogout = async () => {
-    await fetch('/api/auth/logout', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'X-Requested-With': 'SKLedger',
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-      },
-    }).catch(() => {});
-    setAuthToken(null);
+  const handleLockManage = () => {
+    lockManagement();
+    setIsUnlocked(false);
     setViewMode('home');
     setMobileMenuOpen(false);
   };
@@ -587,14 +547,6 @@ export default function App() {
     return counts;
   }, [rooms, period]);
 
-  if (!authChecked) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 text-sm">
-        กำลังเตรียมข้อมูล SKLedger...
-      </div>
-    );
-  }
-
   if (viewMode === 'tenant') {
     return (
       <>
@@ -607,7 +559,7 @@ export default function App() {
           theme={theme}
           onToggleTheme={toggleTheme}
           onBackHome={() => setViewMode('home')}
-          onOpenManage={() => setViewMode(authToken ? 'manage' : 'home')}
+          onOpenManage={() => setViewMode(isUnlocked ? 'manage' : 'home')}
           onViewReceipt={(roomId) => setReceiptRoomId(roomId)}
         />
         <ReceiptModal
@@ -620,23 +572,21 @@ export default function App() {
     );
   }
 
-  if (viewMode === 'home' || !authToken) {
+  if (viewMode === 'home' || !isUnlocked) {
     return (
       <HomeScreen
         needsSetup={needsSetup}
-        isAuthenticated={Boolean(authToken)}
-        backendUnavailable={authBackendUnavailable}
-        missingCloudflareConfig={missingCloudflareConfig}
+        isUnlocked={isUnlocked}
         propertyCount={properties.length}
         roomCount={rooms.length}
         theme={theme}
         onToggleTheme={toggleTheme}
         onEnterTenant={() => setViewMode('tenant')}
         onEnterManage={() => {
-          if (authToken) setViewMode('manage');
+          if (isUnlocked) setViewMode('manage');
         }}
-        onAuthSuccess={handleAuthSuccess}
-        onLogout={handleLogout}
+        onUnlockSuccess={handleUnlockSuccess}
+        onLockManage={handleLockManage}
       />
     );
   }
@@ -824,23 +774,21 @@ export default function App() {
             </button>
           </div>
           <div className="flex items-center gap-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-700/80">
-            {!envManaged && (
-              <button
-                type="button"
-                onClick={() => {
-                  setAdminCredentialsModalOpen(true);
-                  setMobileMenuOpen(false);
-                }}
-                className="flex-1 inline-flex items-center justify-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/60 whitespace-nowrap"
-                title="เปลี่ยนรหัสผ่านระบบจัดการ"
-              >
-                <KeyRound className="h-3 w-3" />
-                <span>เปลี่ยนรหัส</span>
-              </button>
-            )}
             <button
               type="button"
-              onClick={handleLogout}
+              onClick={() => {
+                setAdminCredentialsModalOpen(true);
+                setMobileMenuOpen(false);
+              }}
+              className="flex-1 inline-flex items-center justify-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/60 whitespace-nowrap"
+              title="เปลี่ยนรหัสผ่านระบบจัดการ"
+            >
+              <KeyRound className="h-3 w-3" />
+              <span>เปลี่ยนรหัส</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLockManage}
               className="flex-1 inline-flex items-center justify-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 whitespace-nowrap"
               title="ล็อกระบบจัดการ"
             >
@@ -1460,8 +1408,7 @@ export default function App() {
 
       <AdminCredentialsModal
         open={adminCredentialsModalOpen}
-        authToken={authToken}
-        onSuccess={handleAuthSuccess}
+        onSuccess={() => setIsUnlocked(true)}
         onClose={() => setAdminCredentialsModalOpen(false)}
       />
     </div>

@@ -1,18 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, KeyRound, Lock, X } from 'lucide-react';
+import { changePasscode } from '../utils/passcodeAuth';
 
 const REMEMBER_PREF_KEY = 'skledger_remember_pref_v1';
 
 interface AdminCredentialsModalProps {
   open: boolean;
-  authToken: string | null;
-  onSuccess: (token: string) => void;
+  onSuccess: () => void;
   onClose: () => void;
 }
 
 export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
   open,
-  authToken,
   onSuccess,
   onClose,
 }) => {
@@ -53,40 +52,19 @@ export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
 
     setSaving(true);
     try {
-      const res = await fetch('/api/auth/credentials', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'SKLedger',
-          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-        },
-        body: JSON.stringify({
-          currentPasscode,
-          newPasscode,
-          rememberMe,
-        }),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data?.error || 'ไม่สามารถเปลี่ยนรหัสผ่านได้');
+      const result = await changePasscode(currentPasscode, newPasscode, rememberMe);
+      if (!result.ok) {
+        setError(result.error || 'ไม่สามารถเปลี่ยนรหัสผ่านได้');
         return;
       }
 
-      if (typeof data?.token === 'string') {
-        try {
-          localStorage.setItem(REMEMBER_PREF_KEY, String(rememberMe));
-        } catch {
-          // ignore storage errors
-        }
-        onSuccess(data.token);
-        onClose();
-      } else {
-        setError('การตอบกลับจากเซิร์ฟเวอร์ไม่ถูกต้อง');
+      try {
+        localStorage.setItem(REMEMBER_PREF_KEY, String(rememberMe));
+      } catch {
+        // ignore storage errors
       }
-    } catch {
-      setError('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้');
+      onSuccess();
+      onClose();
     } finally {
       setSaving(false);
     }
@@ -132,6 +110,7 @@ export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
               <input
                 id="sk-change-current-pass"
                 type={showPasscodes ? 'text' : 'password'}
+                inputMode="numeric"
                 autoComplete="current-password"
                 required
                 value={currentPasscode}
@@ -166,6 +145,7 @@ export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
               <input
                 id="sk-change-new-pass"
                 type={showPasscodes ? 'text' : 'password'}
+                inputMode="numeric"
                 autoComplete="new-password"
                 required
                 value={newPasscode}
@@ -188,6 +168,7 @@ export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
               <input
                 id="sk-change-confirm-pass"
                 type={showPasscodes ? 'text' : 'password'}
+                inputMode="numeric"
                 autoComplete="new-password"
                 required
                 value={confirmPasscode}
