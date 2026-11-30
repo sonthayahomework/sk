@@ -411,9 +411,9 @@ export default function App() {
               : `room-${src.propertyId}-${nextPeriod}-${src.roomNumber}-${Date.now()}`,
           period: nextPeriod,
           elecPrev: src.elecCurr,
-          elecCurr: src.elecCurr,
+          elecCurr: 0,
           waterPrev: src.waterCurr,
-          waterCurr: src.waterCurr,
+          waterCurr: 0,
           paymentStatus: PaymentStatus.UNPAID,
           paidAt: undefined,
           paymentMethod: undefined,
@@ -1388,7 +1388,7 @@ export default function App() {
           period
         )} ไปตั้งเป็น "มิเตอร์ยกมา" ในงวด ${formatThaiPeriod(
           getNextPeriod(period)
-        )}`}
+        )} และตั้งค่ามิเตอร์ปัจจุบันเป็น 0`}
         details={[
           activeProperty
             ? `หอพักเป้าหมาย: ${activeProperty.name}`

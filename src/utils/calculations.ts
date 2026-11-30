@@ -10,9 +10,13 @@ import {
 export function computeRoomBill(room: RoomBill): ComputedRoomBill {
   const elecType = room.elecType || ElecBillingType.PER_UNIT;
   const hasElecAnomaly =
-    elecType !== ElecBillingType.FLAT_RATE && room.elecCurr < room.elecPrev;
+    elecType !== ElecBillingType.FLAT_RATE &&
+    room.elecCurr > 0 &&
+    room.elecCurr < room.elecPrev;
   const hasWaterAnomaly =
-    room.waterType !== WaterBillingType.FLAT_RATE && room.waterCurr < room.waterPrev;
+    room.waterType !== WaterBillingType.FLAT_RATE &&
+    room.waterCurr > 0 &&
+    room.waterCurr < room.waterPrev;
 
   const elecUnits = Math.max(0, Number((room.elecCurr - room.elecPrev).toFixed(2)));
   const elecTotal =
