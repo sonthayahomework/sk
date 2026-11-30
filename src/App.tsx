@@ -9,6 +9,7 @@ import {
   Download,
   FileText,
   FolderArchive,
+  Home,
   KeyRound,
   Layers,
   LogOut,
@@ -21,7 +22,6 @@ import {
   Sun,
   Table2,
   Trash2,
-  UserCheck,
   X,
 } from 'lucide-react';
 import {
@@ -61,11 +61,13 @@ import { DepositsPanel } from './components/DepositsPanel';
 import { PropertyModal } from './components/PropertyModal';
 import { RoomModal } from './components/RoomModal';
 import { ConfirmModal } from './components/ConfirmModal';
-import { LoginScreen } from './components/LoginScreen';
+import { HomeScreen } from './components/HomeScreen';
+import { TenantPortal } from './components/TenantPortal';
 import { AdminCredentialsModal } from './components/AdminCredentialsModal';
 
 type ActiveTab = 'billing' | 'arrears' | 'deposits' | 'overview' | 'receipts' | 'backup';
 type ThemeMode = 'dark' | 'light';
+type AppViewMode = 'home' | 'tenant' | 'manage';
 
 const STORAGE_KEYS = {
   PROPERTIES: 'skledger_properties_v1',
@@ -107,13 +109,14 @@ export default function App() {
     }
   });
 
-  // Admin Auth State (token held strictly in React state memory)
+  // View & Management Auth State (token held strictly in React state memory)
+  const [viewMode, setViewMode] = useState<AppViewMode>('home');
   const [authChecked, setAuthChecked] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [envManaged, setEnvManaged] = useState(false);
   const [authBackendUnavailable, setAuthBackendUnavailable] = useState(false);
+  const [missingCloudflareConfig, setMissingCloudflareConfig] = useState(false);
   const [authToken, setAuthToken] = useState<string | null>(null);
-  const [adminId, setAdminId] = useState<string | null>(null);
   const [adminCredentialsModalOpen, setAdminCredentialsModalOpen] = useState(false);
 
   const [properties, setProperties] = useState<Property[]>(() =>
@@ -183,13 +186,9 @@ export default function App() {
         setAuthBackendUnavailable(false);
         setNeedsSetup(Boolean(data?.needsSetup));
         setEnvManaged(Boolean(data?.envManaged));
-        if (
-          data?.authenticated &&
-          typeof data?.token === 'string' &&
-          typeof data?.adminId === 'string'
-        ) {
+        setMissingCloudflareConfig(Boolean(data?.missingCloudflareConfig));
+        if (data?.authenticated && typeof data?.token === 'string') {
           setAuthToken(data.token);
-          setAdminId(data.adminId);
         }
         setAuthChecked(true);
       })
@@ -220,10 +219,10 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.PERIOD, JSON.stringify(period));
   }, [period]);
 
-  const handleAuthSuccess = (token: string, loggedInAdminId: string) => {
+  const handleAuthSuccess = (token: string) => {
     setAuthToken(token);
-    setAdminId(loggedInAdminId);
     setNeedsSetup(false);
+    setViewMode('manage');
   };
 
   const handleLogout = async () => {
@@ -236,7 +235,7 @@ export default function App() {
       },
     }).catch(() => {});
     setAuthToken(null);
-    setAdminId(null);
+    setViewMode('home');
     setMobileMenuOpen(false);
   };
 
@@ -591,19 +590,53 @@ export default function App() {
   if (!authChecked) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 text-sm">
-        กำลังตรวจสอบสิทธิ์การเข้าใช้งาน SKLedger...
+        กำลังเตรียมข้อมูล SKLedger...
       </div>
     );
   }
 
-  if (!authToken) {
+  if (viewMode === 'tenant') {
     return (
-      <LoginScreen
+      <>
+        <TenantPortal
+          properties={properties}
+          computedRooms={computedRooms}
+          deposits={deposits}
+          period={period}
+          onChangePeriod={setPeriod}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onBackHome={() => setViewMode('home')}
+          onOpenManage={() => setViewMode(authToken ? 'manage' : 'home')}
+          onViewReceipt={(roomId) => setReceiptRoomId(roomId)}
+        />
+        <ReceiptModal
+          readOnly
+          room={receiptRoom}
+          property={receiptProperty}
+          onClose={() => setReceiptRoomId(null)}
+        />
+      </>
+    );
+  }
+
+  if (viewMode === 'home' || !authToken) {
+    return (
+      <HomeScreen
         needsSetup={needsSetup}
+        isAuthenticated={Boolean(authToken)}
         backendUnavailable={authBackendUnavailable}
+        missingCloudflareConfig={missingCloudflareConfig}
+        propertyCount={properties.length}
+        roomCount={rooms.length}
         theme={theme}
         onToggleTheme={toggleTheme}
+        onEnterTenant={() => setViewMode('tenant')}
+        onEnterManage={() => {
+          if (authToken) setViewMode('manage');
+        }}
         onAuthSuccess={handleAuthSuccess}
+        onLogout={handleLogout}
       />
     );
   }
@@ -771,14 +804,26 @@ export default function App() {
           <span>สำรองข้อมูล (.JSON)</span>
         </button>
 
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 px-3 py-2">
-          <div className="flex items-center gap-2 min-w-0 text-xs">
-            <UserCheck className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
-            <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-              {adminId || 'Admin'}
+        <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+              <ShieldCheck className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span>โหมดจัดการหอพัก</span>
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('home');
+                setMobileMenuOpen(false);
+              }}
+              className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 whitespace-nowrap"
+              title="กลับหน้าแรก"
+            >
+              <Home className="h-3 w-3" />
+              <span>หน้าแรก</span>
+            </button>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-700/80">
             {!envManaged && (
               <button
                 type="button"
@@ -786,21 +831,21 @@ export default function App() {
                   setAdminCredentialsModalOpen(true);
                   setMobileMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/60 whitespace-nowrap"
-                title="ตั้งค่า Admin ID และรหัสผ่านใหม่"
+                className="flex-1 inline-flex items-center justify-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/60 whitespace-nowrap"
+                title="เปลี่ยนรหัสผ่านระบบจัดการ"
               >
                 <KeyRound className="h-3 w-3" />
-                <span>ตั้งรหัส</span>
+                <span>เปลี่ยนรหัส</span>
               </button>
             )}
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 whitespace-nowrap"
-              title="ออกจากระบบ"
+              className="flex-1 inline-flex items-center justify-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 whitespace-nowrap"
+              title="ล็อกระบบจัดการ"
             >
               <LogOut className="h-3 w-3" />
-              <span>ออก</span>
+              <span>ล็อกระบบ</span>
             </button>
           </div>
         </div>
@@ -1415,7 +1460,6 @@ export default function App() {
 
       <AdminCredentialsModal
         open={adminCredentialsModalOpen}
-        currentAdminId={adminId || ''}
         authToken={authToken}
         onSuccess={handleAuthSuccess}
         onClose={() => setAdminCredentialsModalOpen(false)}

@@ -7,7 +7,7 @@ import type { Request, Response } from 'express';
 
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(process.cwd(), '.skledger-data');
-const AUTH_FILE = path.join(DATA_DIR, 'admin-auth.json');
+const AUTH_FILE = path.join(DATA_DIR, 'management-auth.json');
 const SESSION_COOKIE_NAME = 'skledger_session';
 
 const SESSION_SECRET =
@@ -16,38 +16,33 @@ const SHORT_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const REMEMBER_TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 const revokedTokens = new Set<string>();
 
-interface StoredAdminAuth {
-  adminId: string;
+interface StoredManagementAuth {
   salt: string;
-  passwordHash: string;
+  passcodeHash: string;
   createdAt: string;
   updatedAt?: string;
 }
 
 interface TokenPayload {
-  sub: string;
+  role: 'manager';
   exp: number;
   jti: string;
 }
 
-function getEnvCredentials(): { adminId: string; password: string } | null {
-  const adminId = (process.env.ADMIN_ID || '').trim();
-  const password = process.env.ADMIN_PASSWORD || '';
-  if (adminId.length > 0 && password.length > 0) {
-    return { adminId, password };
-  }
-  return null;
+function getEnvPasscode(): string | null {
+  const passcode =
+    process.env.MANAGEMENT_PASSCODE || process.env.ADMIN_PASSWORD || '';
+  return passcode.length > 0 ? passcode : null;
 }
 
-function readStoredAdminAuth(): StoredAdminAuth | null {
+function readStoredManagementAuth(): StoredManagementAuth | null {
   try {
     if (!fs.existsSync(AUTH_FILE)) return null;
     const raw = fs.readFileSync(AUTH_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as StoredAdminAuth;
+    const parsed = JSON.parse(raw) as StoredManagementAuth;
     if (
-      typeof parsed?.adminId === 'string' &&
       typeof parsed?.salt === 'string' &&
-      typeof parsed?.passwordHash === 'string'
+      typeof parsed?.passcodeHash === 'string'
     ) {
       return parsed;
     }
@@ -63,13 +58,13 @@ function safeEqualText(a: string, b: string): boolean {
   return crypto.timingSafeEqual(digestA, digestB);
 }
 
-function hashPasswordScrypt(password: string, salt: string): string {
-  return crypto.scryptSync(password, salt, 64).toString('hex');
+function hashPasscodeScrypt(passcode: string, salt: string): string {
+  return crypto.scryptSync(passcode, salt, 64).toString('hex');
 }
 
-function signSessionToken(adminId: string, ttlMs = REMEMBER_TOKEN_TTL_MS): string {
+function signSessionToken(ttlMs = REMEMBER_TOKEN_TTL_MS): string {
   const payload: TokenPayload = {
-    sub: adminId,
+    role: 'manager',
     exp: Date.now() + ttlMs,
     jti: crypto.randomBytes(12).toString('hex'),
   };
@@ -109,7 +104,7 @@ function verifySessionToken(token: string): TokenPayload | null {
       Buffer.from(encoded, 'base64url').toString('utf8')
     ) as TokenPayload;
     if (
-      typeof parsed?.sub !== 'string' ||
+      parsed?.role !== 'manager' ||
       typeof parsed?.exp !== 'number' ||
       parsed.exp < Date.now()
     ) {
@@ -214,9 +209,9 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/auth/status', (req: Request, res: Response) => {
-    const envCreds = getEnvCredentials();
-    const stored = readStoredAdminAuth();
-    const needsSetup = !envCreds && !stored;
+    const envPasscode = getEnvPasscode();
+    const stored = readStoredManagementAuth();
+    const needsSetup = !envPasscode && !stored;
 
     const bearerToken = extractBearerToken(req);
     const cookieToken = extractCookieToken(req);
@@ -227,7 +222,7 @@ async function startServer() {
     if (verified && cookieToken) {
       const remaining = verified.exp - Date.now();
       if (remaining < REMEMBER_TOKEN_TTL_MS / 2) {
-        responseToken = signSessionToken(verified.sub, REMEMBER_TOKEN_TTL_MS);
+        responseToken = signSessionToken(REMEMBER_TOKEN_TTL_MS);
       }
       if (responseToken) {
         setPersistentSessionCookie(req, res, responseToken);
@@ -236,9 +231,8 @@ async function startServer() {
 
     res.json({
       needsSetup,
-      envManaged: Boolean(envCreds),
+      envManaged: Boolean(envPasscode),
       authenticated: Boolean(verified),
-      adminId: verified?.sub || null,
       token: responseToken,
     });
   });
@@ -249,43 +243,34 @@ async function startServer() {
       return;
     }
 
-    const envCreds = getEnvCredentials();
-    const existing = readStoredAdminAuth();
-    if (envCreds || existing) {
+    const envPasscode = getEnvPasscode();
+    const existing = readStoredManagementAuth();
+    if (envPasscode || existing) {
       res.status(409).json({
-        error: 'บัญชีผู้ดูแลระบบถูกตั้งค่าไว้แล้ว กรุณาเข้าสู่ระบบตามปกติ',
+        error: 'รหัสผ่านระบบจัดการถูกตั้งค่าไว้แล้ว กรุณากรอกรหัสผ่านเพื่อเข้าใช้งาน',
       });
       return;
     }
 
     const body = req.body as {
-      adminId?: unknown;
-      password?: unknown;
+      passcode?: unknown;
       rememberMe?: unknown;
     };
-    const adminId = typeof body?.adminId === 'string' ? body.adminId.trim() : '';
-    const password = typeof body?.password === 'string' ? body.password : '';
+    const passcode = typeof body?.passcode === 'string' ? body.passcode : '';
     const rememberMe = body?.rememberMe !== false;
 
-    if (adminId.length < 2 || adminId.length > 64) {
+    if (passcode.length < 4 || passcode.length > 128) {
       res.status(400).json({
-        error: 'กรุณาระบุ Admin ID ความยาว 2–64 ตัวอักษร',
-      });
-      return;
-    }
-    if (password.length < 4 || password.length > 128) {
-      res.status(400).json({
-        error: 'กรุณาระบุรหัสผ่านความยาว 4–128 ตัวอักษร',
+        error: 'กรุณากำหนดรหัสผ่านความยาว 4–128 ตัวอักษร',
       });
       return;
     }
 
     const salt = crypto.randomBytes(16).toString('hex');
-    const passwordHash = hashPasswordScrypt(password, salt);
-    const record: StoredAdminAuth = {
-      adminId,
+    const passcodeHash = hashPasscodeScrypt(passcode, salt);
+    const record: StoredManagementAuth = {
       salt,
-      passwordHash,
+      passcodeHash,
       createdAt: new Date().toISOString(),
     };
 
@@ -298,19 +283,19 @@ async function startServer() {
       });
     } catch {
       res.status(409).json({
-        error: 'บัญชีผู้ดูแลระบบถูกตั้งค่าไปแล้ว',
+        error: 'รหัสผ่านระบบจัดการถูกตั้งค่าไปแล้ว',
       });
       return;
     }
 
     const ttl = rememberMe ? REMEMBER_TOKEN_TTL_MS : SHORT_TOKEN_TTL_MS;
-    const token = signSessionToken(adminId, ttl);
+    const token = signSessionToken(ttl);
     if (rememberMe) {
       setPersistentSessionCookie(req, res, token);
     } else {
       clearSessionCookie(req, res);
     }
-    res.status(201).json({ token, adminId });
+    res.status(201).json({ token });
   });
 
   app.post('/api/auth/login', (req: Request, res: Response) => {
@@ -320,68 +305,63 @@ async function startServer() {
     }
 
     const body = req.body as {
-      adminId?: unknown;
-      password?: unknown;
+      passcode?: unknown;
       rememberMe?: unknown;
     };
-    const adminId = typeof body?.adminId === 'string' ? body.adminId.trim() : '';
-    const password = typeof body?.password === 'string' ? body.password : '';
+    const passcode = typeof body?.passcode === 'string' ? body.passcode : '';
     const rememberMe = body?.rememberMe !== false;
 
-    if (!adminId || !password) {
-      res.status(400).json({ error: 'กรุณากรอก Admin ID และรหัสผ่านให้ครบถ้วน' });
+    if (!passcode) {
+      res.status(400).json({ error: 'กรุณากรอกรหัสผ่านระบบจัดการ' });
       return;
     }
 
-    const envCreds = getEnvCredentials();
-    if (envCreds) {
-      const idOk = safeEqualText(adminId, envCreds.adminId);
-      const passOk = safeEqualText(password, envCreds.password);
-      if (!idOk || !passOk) {
-        res.status(401).json({ error: 'Admin ID หรือรหัสผ่านไม่ถูกต้อง' });
+    const envPasscode = getEnvPasscode();
+    if (envPasscode) {
+      if (!safeEqualText(passcode, envPasscode)) {
+        res.status(401).json({ error: 'รหัสผ่านไม่ถูกต้อง' });
         return;
       }
       const ttl = rememberMe ? REMEMBER_TOKEN_TTL_MS : SHORT_TOKEN_TTL_MS;
-      const token = signSessionToken(envCreds.adminId, ttl);
+      const token = signSessionToken(ttl);
       if (rememberMe) {
         setPersistentSessionCookie(req, res, token);
       } else {
         clearSessionCookie(req, res);
       }
-      res.json({ token, adminId: envCreds.adminId });
+      res.json({ token });
       return;
     }
 
-    const stored = readStoredAdminAuth();
+    const stored = readStoredManagementAuth();
     if (!stored) {
       res.status(403).json({
-        error: 'ยังไม่ได้ตั้งค่าบัญชีผู้ดูแลระบบ กรุณาตั้งค่าผู้ดูแลระบบก่อนเข้าใช้งาน',
+        error: 'ยังไม่ได้ตั้งค่ารหัสผ่านระบบจัดการ กรุณากำหนดรหัสผ่านก่อนเข้าใช้งาน',
         needsSetup: true,
       });
       return;
     }
 
-    const idOk = safeEqualText(adminId, stored.adminId);
-    const candidateHashHex = hashPasswordScrypt(password, stored.salt);
-    const storedHashBuf = Buffer.from(stored.passwordHash, 'hex');
+    const candidateHashHex = hashPasscodeScrypt(passcode, stored.salt);
+    const storedHashBuf = Buffer.from(stored.passcodeHash, 'hex');
     const candidateBuf = Buffer.from(candidateHashHex, 'hex');
     const passOk =
       storedHashBuf.length === candidateBuf.length &&
       crypto.timingSafeEqual(storedHashBuf, candidateBuf);
 
-    if (!idOk || !passOk) {
-      res.status(401).json({ error: 'Admin ID หรือรหัสผ่านไม่ถูกต้อง' });
+    if (!passOk) {
+      res.status(401).json({ error: 'รหัสผ่านไม่ถูกต้อง' });
       return;
     }
 
     const ttl = rememberMe ? REMEMBER_TOKEN_TTL_MS : SHORT_TOKEN_TTL_MS;
-    const token = signSessionToken(stored.adminId, ttl);
+    const token = signSessionToken(ttl);
     if (rememberMe) {
       setPersistentSessionCookie(req, res, token);
     } else {
       clearSessionCookie(req, res);
     }
-    res.json({ token, adminId: stored.adminId });
+    res.json({ token });
   });
 
   app.post('/api/auth/credentials', (req: Request, res: Response) => {
@@ -397,44 +377,41 @@ async function startServer() {
       return;
     }
 
-    const envCreds = getEnvCredentials();
-    if (envCreds) {
+    const envPasscode = getEnvPasscode();
+    if (envPasscode) {
       res.status(409).json({
         error:
-          'บัญชีผู้ดูแลถูกกำหนดผ่านค่าแวดล้อมเซิร์ฟเวอร์ (ADMIN_ID / ADMIN_PASSWORD) กรุณาแก้ไขในการตั้งค่า Secrets',
+          'รหัสผ่านถูกกำหนดผ่านค่าแวดล้อมเซิร์ฟเวอร์ (MANAGEMENT_PASSCODE) กรุณาแก้ไขในการตั้งค่า Secrets',
       });
       return;
     }
 
-    const stored = readStoredAdminAuth();
+    const stored = readStoredManagementAuth();
     if (!stored) {
       res.status(404).json({
-        error: 'ไม่พบข้อมูลบัญชีผู้ดูแลระบบ กรุณาตั้งค่าผู้ดูแลระบบใหม่',
+        error: 'ไม่พบข้อมูลรหัสผ่านระบบจัดการ กรุณาตั้งรหัสใหม่',
       });
       return;
     }
 
     const body = req.body as {
-      currentPassword?: unknown;
-      newAdminId?: unknown;
-      newPassword?: unknown;
+      currentPasscode?: unknown;
+      newPasscode?: unknown;
       rememberMe?: unknown;
     };
-    const currentPassword =
-      typeof body?.currentPassword === 'string' ? body.currentPassword : '';
-    const newAdminId =
-      typeof body?.newAdminId === 'string' ? body.newAdminId.trim() : '';
-    const newPassword =
-      typeof body?.newPassword === 'string' ? body.newPassword : '';
+    const currentPasscode =
+      typeof body?.currentPasscode === 'string' ? body.currentPasscode : '';
+    const newPasscode =
+      typeof body?.newPasscode === 'string' ? body.newPasscode : '';
     const rememberMe = body?.rememberMe !== false;
 
-    if (!currentPassword) {
-      res.status(400).json({ error: 'กรุณากรอกรหัสผ่านเดิมเพื่อยืนยันตัวตน' });
+    if (!currentPasscode) {
+      res.status(400).json({ error: 'กรุณากรอกรหัสผ่านเดิมเพื่อยืนยัน' });
       return;
     }
 
-    const candidateHashHex = hashPasswordScrypt(currentPassword, stored.salt);
-    const storedHashBuf = Buffer.from(stored.passwordHash, 'hex');
+    const candidateHashHex = hashPasscodeScrypt(currentPasscode, stored.salt);
+    const storedHashBuf = Buffer.from(stored.passcodeHash, 'hex');
     const candidateBuf = Buffer.from(candidateHashHex, 'hex');
     const passOk =
       storedHashBuf.length === candidateBuf.length &&
@@ -445,13 +422,7 @@ async function startServer() {
       return;
     }
 
-    if (newAdminId.length < 2 || newAdminId.length > 64) {
-      res.status(400).json({
-        error: 'กรุณาระบุ Admin ID ใหม่ความยาว 2–64 ตัวอักษร',
-      });
-      return;
-    }
-    if (newPassword.length < 4 || newPassword.length > 128) {
+    if (newPasscode.length < 4 || newPasscode.length > 128) {
       res.status(400).json({
         error: 'กรุณาระบุรหัสผ่านใหม่ความยาว 4–128 ตัวอักษร',
       });
@@ -459,11 +430,10 @@ async function startServer() {
     }
 
     const newSalt = crypto.randomBytes(16).toString('hex');
-    const newHash = hashPasswordScrypt(newPassword, newSalt);
-    const updatedRecord: StoredAdminAuth = {
-      adminId: newAdminId,
+    const newHash = hashPasscodeScrypt(newPasscode, newSalt);
+    const updatedRecord: StoredManagementAuth = {
       salt: newSalt,
-      passwordHash: newHash,
+      passcodeHash: newHash,
       createdAt: stored.createdAt,
       updatedAt: new Date().toISOString(),
     };
@@ -475,19 +445,19 @@ async function startServer() {
         mode: 0o600,
       });
     } catch {
-      res.status(500).json({ error: 'ไม่สามารถบันทึกข้อมูลผู้ดูแลใหม่ได้' });
+      res.status(500).json({ error: 'ไม่สามารถบันทึกรหัสผ่านใหม่ได้' });
       return;
     }
 
     if (currentToken) revokedTokens.add(currentToken);
     const ttl = rememberMe ? REMEMBER_TOKEN_TTL_MS : SHORT_TOKEN_TTL_MS;
-    const nextToken = signSessionToken(newAdminId, ttl);
+    const nextToken = signSessionToken(ttl);
     if (rememberMe) {
       setPersistentSessionCookie(req, res, nextToken);
     } else {
       clearSessionCookie(req, res);
     }
-    res.json({ token: nextToken, adminId: newAdminId });
+    res.json({ token: nextToken });
   });
 
   app.get('/api/auth/me', (req: Request, res: Response) => {
@@ -501,7 +471,7 @@ async function startServer() {
     if (cookieToken) {
       setPersistentSessionCookie(req, res, cookieToken);
     }
-    res.json({ adminId: verified.sub });
+    res.json({ authenticated: true });
   });
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {

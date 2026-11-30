@@ -251,13 +251,15 @@ export const ReceiptDocument: React.FC<ReceiptCardProps> = ({
 interface ReceiptModalProps {
   room: ComputedRoomBill | null;
   property: Property | null;
+  readOnly?: boolean;
   onClose: () => void;
-  onTogglePaid: (roomId: string, patch: Partial<RoomBill>) => void;
+  onTogglePaid?: (roomId: string, patch: Partial<RoomBill>) => void;
 }
 
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   room,
   property,
+  readOnly = false,
   onClose,
   onTogglePaid,
 }) => {
@@ -320,23 +322,25 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                onTogglePaid(room.id, {
-                  paymentStatus: isPaid ? PaymentStatus.UNPAID : PaymentStatus.PAID,
-                  paidAt: isPaid ? undefined : new Date().toISOString().slice(0, 10),
-                })
-              }
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                isPaid
-                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
-                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-              }`}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>{isPaid ? 'ชำระแล้ว (คลิกเพื่อเปลี่ยน)' : 'ทำเครื่องหมายชำระแล้ว'}</span>
-            </button>
+            {!readOnly && onTogglePaid && (
+              <button
+                type="button"
+                onClick={() =>
+                  onTogglePaid(room.id, {
+                    paymentStatus: isPaid ? PaymentStatus.UNPAID : PaymentStatus.PAID,
+                    paidAt: isPaid ? undefined : new Date().toISOString().slice(0, 10),
+                  })
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  isPaid
+                    ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>{isPaid ? 'ชำระแล้ว (คลิกเพื่อเปลี่ยน)' : 'ทำเครื่องหมายชำระแล้ว'}</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={savingPdf}

@@ -1,44 +1,39 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, KeyRound, Lock, User, X } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Lock, X } from 'lucide-react';
 
-const REMEMBERED_ID_KEY = 'skledger_remembered_id_v1';
 const REMEMBER_PREF_KEY = 'skledger_remember_pref_v1';
 
 interface AdminCredentialsModalProps {
   open: boolean;
-  currentAdminId: string;
   authToken: string | null;
-  onSuccess: (token: string, adminId: string) => void;
+  onSuccess: (token: string) => void;
   onClose: () => void;
 }
 
 export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
   open,
-  currentAdminId,
   authToken,
   onSuccess,
   onClose,
 }) => {
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newAdminId, setNewAdminId] = useState(currentAdminId);
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [currentPasscode, setCurrentPasscode] = useState('');
+  const [newPasscode, setNewPasscode] = useState('');
+  const [confirmPasscode, setConfirmPasscode] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
-  const [showPasswords, setShowPasswords] = useState(false);
+  const [showPasscodes, setShowPasscodes] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      setNewAdminId(currentAdminId);
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
+      setCurrentPasscode('');
+      setNewPasscode('');
+      setConfirmPasscode('');
       setRememberMe(true);
-      setShowPasswords(false);
+      setShowPasscodes(false);
       setError(null);
     }
-  }, [open, currentAdminId]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -46,13 +41,12 @@ export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
     e.preventDefault();
     setError(null);
 
-    const trimmedId = newAdminId.trim();
-    if (!currentPassword || !trimmedId || !newPassword) {
-      setError('กรุณากรอกข้อมูลให้ครบทุกช่อง');
+    if (!currentPasscode || !newPasscode) {
+      setError('กรุณากรอกรหัสผ่านให้ครบทุกช่อง');
       return;
     }
 
-    if (newPassword !== confirmPassword) {
+    if (newPasscode !== confirmPasscode) {
       setError('รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน');
       return;
     }
@@ -68,31 +62,25 @@ export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
           ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
         },
         body: JSON.stringify({
-          currentPassword,
-          newAdminId: trimmedId,
-          newPassword,
+          currentPasscode,
+          newPasscode,
           rememberMe,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data?.error || 'ไม่สามารถเปลี่ยนรหัสผู้ดูแลได้');
+        setError(data?.error || 'ไม่สามารถเปลี่ยนรหัสผ่านได้');
         return;
       }
 
-      if (typeof data?.token === 'string' && typeof data?.adminId === 'string') {
+      if (typeof data?.token === 'string') {
         try {
           localStorage.setItem(REMEMBER_PREF_KEY, String(rememberMe));
-          if (rememberMe) {
-            localStorage.setItem(REMEMBERED_ID_KEY, data.adminId);
-          } else {
-            localStorage.removeItem(REMEMBERED_ID_KEY);
-          }
         } catch {
           // ignore storage errors
         }
-        onSuccess(data.token, data.adminId);
+        onSuccess(data.token);
         onClose();
       } else {
         setError('การตอบกลับจากเซิร์ฟเวอร์ไม่ถูกต้อง');
@@ -113,7 +101,7 @@ export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
             <KeyRound className="h-4 w-4 text-teal-600 dark:text-teal-400" />
-            <span>ตั้งค่า Admin ID และรหัสผ่านใหม่</span>
+            <span>เปลี่ยนรหัสผ่านระบบจัดการ</span>
           </div>
           <button
             type="button"
@@ -143,48 +131,26 @@ export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
               <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 id="sk-change-current-pass"
-                type={showPasswords ? 'text' : 'password'}
+                type={showPasscodes ? 'text' : 'password'}
                 autoComplete="current-password"
                 required
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
+                value={currentPasscode}
+                onChange={(e) => setCurrentPasscode(e.target.value)}
                 placeholder="กรอกรหัสผ่านปัจจุบัน"
                 className={inputCls}
               />
               <button
                 type="button"
-                onClick={() => setShowPasswords((prev) => !prev)}
+                onClick={() => setShowPasscodes((prev) => !prev)}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                aria-label={showPasswords ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                aria-label={showPasscodes ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
               >
-                {showPasswords ? (
+                {showPasscodes ? (
                   <EyeOff className="h-4 w-4" />
                 ) : (
                   <Eye className="h-4 w-4" />
                 )}
               </button>
-            </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="sk-change-admin-id"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
-            >
-              Admin ID ใหม่
-            </label>
-            <div className="relative">
-              <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                id="sk-change-admin-id"
-                type="text"
-                autoComplete="username"
-                required
-                value={newAdminId}
-                onChange={(e) => setNewAdminId(e.target.value)}
-                placeholder="กำหนด Admin ID ใหม่"
-                className={inputCls}
-              />
             </div>
           </div>
 
@@ -199,11 +165,11 @@ export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
               <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 id="sk-change-new-pass"
-                type={showPasswords ? 'text' : 'password'}
+                type={showPasscodes ? 'text' : 'password'}
                 autoComplete="new-password"
                 required
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
+                value={newPasscode}
+                onChange={(e) => setNewPasscode(e.target.value)}
                 placeholder="กำหนดรหัสผ่านใหม่"
                 className={inputCls}
               />
@@ -221,11 +187,11 @@ export const AdminCredentialsModal: React.FC<AdminCredentialsModalProps> = ({
               <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 id="sk-change-confirm-pass"
-                type={showPasswords ? 'text' : 'password'}
+                type={showPasscodes ? 'text' : 'password'}
                 autoComplete="new-password"
                 required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
+                value={confirmPasscode}
+                onChange={(e) => setConfirmPasscode(e.target.value)}
                 placeholder="กรอกรหัสผ่านใหม่อีกครั้ง"
                 className={inputCls}
               />
