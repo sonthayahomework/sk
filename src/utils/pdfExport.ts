@@ -32,10 +32,10 @@ export async function exportElementsToPdf(
 
     const pageWidth = pdf.internal.pageSize.getWidth(); // 210mm
     const pageHeight = pdf.internal.pageSize.getHeight(); // 297mm
-    const marginX = 6;
-    const marginY = 6;
-    const printableWidth = pageWidth - marginX * 2; // 198mm
-    const printableHeight = pageHeight - marginY * 2; // 285mm
+    const marginX = 5;
+    const marginY = 4;
+    const printableWidth = pageWidth - marginX * 2; // 200mm
+    const printableHeight = pageHeight - marginY * 2; // 289mm
 
     for (let i = 0; i < elements.length; i++) {
       const source = elements[i];

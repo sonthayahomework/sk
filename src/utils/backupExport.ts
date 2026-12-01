@@ -74,21 +74,28 @@ export function roomsToExportRows(
   return [EXPORT_HEADERS, ...dataRows];
 }
 
+export function buildCsvText(
+  rooms: RoomBill[],
+  properties: Property[],
+  includeBom = true
+): string {
+  const rows = roomsToExportRows(rooms, properties);
+  const body = rows
+    .map((row) =>
+      row
+        .map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`)
+        .join(',')
+    )
+    .join('\n');
+  return includeBom ? '\uFEFF' + body : body;
+}
+
 export function downloadCsvExport(
   rooms: RoomBill[],
   properties: Property[],
   filename: string
 ): void {
-  const rows = roomsToExportRows(rooms, properties);
-  const csvContent =
-    '\uFEFF' +
-    rows
-      .map((row) =>
-        row
-          .map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`)
-          .join(',')
-      )
-      .join('\n');
+  const csvContent = buildCsvText(rooms, properties, true);
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

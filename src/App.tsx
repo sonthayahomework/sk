@@ -1025,7 +1025,7 @@ export default function App() {
     },
     {
       id: 'receipts',
-      label: 'ระบบใบเสร็จ (4-5 ห้อง/A4)',
+      label: 'ระบบใบเสร็จ',
       icon: <Receipt className="h-4 w-4" />,
     },
     {
