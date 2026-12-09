@@ -57,7 +57,27 @@ export const ReceiptCenter: React.FC<ReceiptCenterProps> = ({
   const selectAll = () => setSelectedIds(rooms.map((r) => r.id));
   const clearAll = () => setSelectedIds([]);
 
-  const selectedRooms = rooms.filter((r) => selectedIds.includes(r.id));
+  const sortedRooms = useMemo(() => {
+    const floorRank = (s: string) => {
+      if (s.includes('ชั้นล่าง')) return 0;
+      if (s.includes('ชั้นบน')) return 1;
+      return 2;
+    };
+    return [...rooms].sort((a, b) => {
+      const aOrder = a.sortOrder;
+      const bOrder = b.sortOrder;
+      if (aOrder !== undefined && bOrder !== undefined && aOrder !== bOrder) {
+        return aOrder - bOrder;
+      }
+      if (aOrder !== undefined && bOrder === undefined) return -1;
+      if (aOrder === undefined && bOrder !== undefined) return 1;
+      const rankDiff = floorRank(a.roomNumber) - floorRank(b.roomNumber);
+      if (rankDiff !== 0) return rankDiff;
+      return a.roomNumber.localeCompare(b.roomNumber, 'th', { numeric: true });
+    });
+  }, [rooms]);
+
+  const selectedRooms = sortedRooms.filter((r) => selectedIds.includes(r.id));
 
   // Chunk into A4 pages of 4 or 5 receipts when using compact layout
   const perPage = layoutMode === 'compact-4' ? 4 : layoutMode === 'compact-5' ? 5 : 2;
@@ -189,7 +209,7 @@ export const ReceiptCenter: React.FC<ReceiptCenterProps> = ({
           </p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {rooms.map((room) => {
+            {sortedRooms.map((room) => {
               const checked = selectedIds.includes(room.id);
               const prop = propMap.get(room.propertyId);
               const displayTotal =
