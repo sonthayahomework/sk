@@ -76,6 +76,19 @@ export const BillingTable: React.FC<BillingTableProps> = ({
     [properties]
   );
 
+  const sortedRooms = useMemo(() => {
+    const floorRank = (s: string) => {
+      if (s.includes('ชั้นล่าง')) return 0;
+      if (s.includes('ชั้นบน')) return 1;
+      return 2;
+    };
+    return [...rooms].sort((a, b) => {
+      const rankDiff = floorRank(a.roomNumber) - floorRank(b.roomNumber);
+      if (rankDiff !== 0) return rankDiff;
+      return a.roomNumber.localeCompare(b.roomNumber, 'th', { numeric: true });
+    });
+  }, [rooms]);
+
   const visibleIdSet = useMemo(() => new Set(rooms.map((r) => r.id)), [rooms]);
   const activeSelectedIds = useMemo(
     () => selectedIds.filter((id) => visibleIdSet.has(id)),
@@ -204,7 +217,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
           </span>
         </div>
 
-        {rooms.map((room) => {
+        {sortedRooms.map((room) => {
           const prop = propMap.get(room.propertyId);
           const elecType = room.elecType || ElecBillingType.PER_UNIT;
           const isFlatElec = elecType === ElecBillingType.FLAT_RATE;
@@ -679,7 +692,7 @@ export const BillingTable: React.FC<BillingTableProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {rooms.map((room) => {
+              {sortedRooms.map((room) => {
                 const prop = propMap.get(room.propertyId);
                 const elecType = room.elecType || ElecBillingType.PER_UNIT;
                 const isFlatElec = elecType === ElecBillingType.FLAT_RATE;
