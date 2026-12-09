@@ -1,10 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowUpDown,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Edit3,
   FileText,
+  GripVertical,
   History,
+  RotateCcw,
   Square,
   Trash2,
 } from 'lucide-react';
@@ -71,6 +76,9 @@ export const BillingTable: React.FC<BillingTableProps> = ({
   onOpenArrearsView,
 }) => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isReorderMode, setIsReorderMode] = useState(false);
+  const [draggedRoomId, setDraggedRoomId] = useState<string | null>(null);
+  const [dragOverRoomId, setDragOverRoomId] = useState<string | null>(null);
   const propMap = useMemo(
     () => new Map(properties.map((p) => [p.id, p])),
     [properties]
@@ -83,11 +91,63 @@ export const BillingTable: React.FC<BillingTableProps> = ({
       return 2;
     };
     return [...rooms].sort((a, b) => {
+      const aOrder = a.sortOrder;
+      const bOrder = b.sortOrder;
+      if (aOrder !== undefined && bOrder !== undefined && aOrder !== bOrder) {
+        return aOrder - bOrder;
+      }
+      if (aOrder !== undefined && bOrder === undefined) return -1;
+      if (aOrder === undefined && bOrder !== undefined) return 1;
       const rankDiff = floorRank(a.roomNumber) - floorRank(b.roomNumber);
       if (rankDiff !== 0) return rankDiff;
       return a.roomNumber.localeCompare(b.roomNumber, 'th', { numeric: true });
     });
   }, [rooms]);
+
+  const commitOrder = (nextList: ComputedRoomBill[]) => {
+    nextList.forEach((room, idx) => {
+      if (room.sortOrder !== idx) {
+        onUpdateRoom(room.id, { sortOrder: idx });
+      }
+    });
+  };
+
+  const moveRoomByOffset = (roomId: string, offset: number) => {
+    const idx = sortedRooms.findIndex((r) => r.id === roomId);
+    if (idx === -1) return;
+    const targetIdx = idx + offset;
+    if (targetIdx < 0 || targetIdx >= sortedRooms.length) return;
+    const next = [...sortedRooms];
+    const [moved] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, moved);
+    commitOrder(next);
+  };
+
+  const handleDropOnRoom = (targetRoomId: string) => {
+    if (!draggedRoomId || draggedRoomId === targetRoomId) {
+      setDraggedRoomId(null);
+      setDragOverRoomId(null);
+      return;
+    }
+    const fromIdx = sortedRooms.findIndex((r) => r.id === draggedRoomId);
+    const toIdx = sortedRooms.findIndex((r) => r.id === targetRoomId);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      const next = [...sortedRooms];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      commitOrder(next);
+    }
+    setDraggedRoomId(null);
+    setDragOverRoomId(null);
+  };
+
+  const resetRoomOrder = () => {
+    rooms.forEach((room) => {
+      if (room.sortOrder !== undefined) {
+        onUpdateRoom(room.id, { sortOrder: undefined });
+      }
+    });
+  };
 
   const visibleIdSet = useMemo(() => new Set(rooms.map((r) => r.id)), [rooms]);
   const activeSelectedIds = useMemo(
@@ -157,6 +217,49 @@ export const BillingTable: React.FC<BillingTableProps> = ({
 
   return (
     <div className="space-y-3">
+      {/* Room Position Reorder Bar */}
+      {rooms.length > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2">
+          <div className="text-xs text-slate-600 dark:text-slate-300">
+            {isReorderMode ? (
+              <span className="font-medium text-teal-700 dark:text-teal-300">
+                โหมดจัดลำดับห้อง: ลากแถวเพื่อเลื่อนตำแหน่ง หรือกดปุ่ม ▲/▼
+              </span>
+            ) : (
+              <span>แสดง {sortedRooms.length} ห้อง</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {isReorderMode && (
+              <button
+                type="button"
+                onClick={resetRoomOrder}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                รีเซ็ตลำดับ
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setIsReorderMode((v) => !v);
+                setDraggedRoomId(null);
+                setDragOverRoomId(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                isReorderMode
+                  ? 'border-teal-600 bg-teal-600 text-white hover:bg-teal-700'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <ArrowUpDown className="h-3.5 w-3.5" />
+              {isReorderMode ? 'เสร็จสิ้น' : 'จัดลำดับห้อง'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Contextual Bulk Status Action Bar */}
       {activeSelectedIds.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-teal-300 dark:border-teal-800 bg-teal-50/90 dark:bg-teal-950/60 px-3.5 py-2.5">
@@ -217,37 +320,80 @@ export const BillingTable: React.FC<BillingTableProps> = ({
           </span>
         </div>
 
-        {sortedRooms.map((room) => {
+        {sortedRooms.map((room, roomIdx) => {
           const prop = propMap.get(room.propertyId);
           const elecType = room.elecType || ElecBillingType.PER_UNIT;
           const isFlatElec = elecType === ElecBillingType.FLAT_RATE;
           const isFlatWater = room.waterType === WaterBillingType.FLAT_RATE;
           const isSelected = activeSelectedIds.includes(room.id);
+          const isDragOver = isReorderMode && dragOverRoomId === room.id;
 
           return (
             <div
               key={room.id}
+              draggable={isReorderMode}
+              onDragStart={() => setDraggedRoomId(room.id)}
+              onDragOver={(e) => {
+                if (!isReorderMode) return;
+                e.preventDefault();
+                if (dragOverRoomId !== room.id) setDragOverRoomId(room.id);
+              }}
+              onDrop={(e) => {
+                if (!isReorderMode) return;
+                e.preventDefault();
+                handleDropOnRoom(room.id);
+              }}
+              onDragEnd={() => {
+                setDraggedRoomId(null);
+                setDragOverRoomId(null);
+              }}
               className={`rounded-xl border bg-white dark:bg-slate-900 p-3.5 space-y-3 transition-colors ${
-                isSelected
+                isDragOver
+                  ? 'border-teal-500 ring-2 ring-teal-500/40 bg-teal-50/40 dark:bg-teal-950/30'
+                  : isSelected
                   ? 'border-teal-500 dark:border-teal-500 ring-1 ring-teal-500/30'
                   : 'border-slate-200 dark:border-slate-800'
-              }`}
+              } ${isReorderMode ? 'cursor-grab active:cursor-grabbing' : ''}`}
             >
               {/* Card Header: Checkbox, Room Number, Property, Total */}
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-start gap-2.5 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => toggleSelectOne(room.id)}
-                    className="mt-0.5 rounded p-0.5 text-slate-400 hover:text-teal-600"
-                    aria-label={`เลือกห้อง ${room.roomNumber}`}
-                  >
-                    {isSelected ? (
-                      <CheckSquare className="h-5 w-5 text-teal-600 dark:text-teal-400" />
-                    ) : (
-                      <Square className="h-5 w-5" />
-                    )}
-                  </button>
+                  {isReorderMode ? (
+                    <div className="flex items-center gap-1 mt-0.5">
+                      <GripVertical className="h-4 w-4 text-slate-400 shrink-0" />
+                      <button
+                        type="button"
+                        onClick={() => moveRoomByOffset(room.id, -1)}
+                        disabled={roomIdx === 0}
+                        className="rounded p-0.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
+                        aria-label={`เลื่อนห้อง ${room.roomNumber} ขึ้น`}
+                      >
+                        <ChevronUp className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveRoomByOffset(room.id, 1)}
+                        disabled={roomIdx === sortedRooms.length - 1}
+                        className="rounded p-0.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
+                        aria-label={`เลื่อนห้อง ${room.roomNumber} ลง`}
+                      >
+                        <ChevronDown className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectOne(room.id)}
+                      className="mt-0.5 rounded p-0.5 text-slate-400 hover:text-teal-600"
+                      aria-label={`เลือกห้อง ${room.roomNumber}`}
+                    >
+                      {isSelected ? (
+                        <CheckSquare className="h-5 w-5 text-teal-600 dark:text-teal-400" />
+                      ) : (
+                        <Square className="h-5 w-5" />
+                      )}
+                    </button>
+                  )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-mono-num text-base font-bold text-slate-900 dark:text-slate-100">
@@ -692,35 +838,78 @@ export const BillingTable: React.FC<BillingTableProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {sortedRooms.map((room) => {
+              {sortedRooms.map((room, roomIdx) => {
                 const prop = propMap.get(room.propertyId);
                 const elecType = room.elecType || ElecBillingType.PER_UNIT;
                 const isFlatElec = elecType === ElecBillingType.FLAT_RATE;
                 const isFlatWater = room.waterType === WaterBillingType.FLAT_RATE;
                 const isSelected = activeSelectedIds.includes(room.id);
+                const isDragOver = isReorderMode && dragOverRoomId === room.id;
 
                 return (
                   <tr
                     key={room.id}
+                    draggable={isReorderMode}
+                    onDragStart={() => setDraggedRoomId(room.id)}
+                    onDragOver={(e) => {
+                      if (!isReorderMode) return;
+                      e.preventDefault();
+                      if (dragOverRoomId !== room.id) setDragOverRoomId(room.id);
+                    }}
+                    onDrop={(e) => {
+                      if (!isReorderMode) return;
+                      e.preventDefault();
+                      handleDropOnRoom(room.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedRoomId(null);
+                      setDragOverRoomId(null);
+                    }}
                     className={`transition-colors ${
-                      isSelected
+                      isDragOver
+                        ? 'bg-teal-100/70 dark:bg-teal-900/40 ring-2 ring-inset ring-teal-500'
+                        : isSelected
                         ? 'bg-teal-50/50 dark:bg-teal-950/25'
                         : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
-                    }`}
+                    } ${isReorderMode ? 'cursor-grab active:cursor-grabbing' : ''}`}
                   >
                     <td className="px-3 py-2.5 text-center">
-                      <button
-                        type="button"
-                        onClick={() => toggleSelectOne(room.id)}
-                        className="inline-flex items-center justify-center text-slate-400 hover:text-teal-600 dark:hover:text-teal-400"
-                        aria-label={`เลือกห้อง ${room.roomNumber}`}
-                      >
-                        {isSelected ? (
-                          <CheckSquare className="h-4 w-4 text-teal-600 dark:text-teal-400" />
-                        ) : (
-                          <Square className="h-4 w-4" />
-                        )}
-                      </button>
+                      {isReorderMode ? (
+                        <div className="inline-flex items-center gap-0.5">
+                          <GripVertical className="h-4 w-4 text-slate-400 shrink-0" />
+                          <button
+                            type="button"
+                            onClick={() => moveRoomByOffset(room.id, -1)}
+                            disabled={roomIdx === 0}
+                            className="rounded p-0.5 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-30"
+                            aria-label={`เลื่อนห้อง ${room.roomNumber} ขึ้น`}
+                          >
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveRoomByOffset(room.id, 1)}
+                            disabled={roomIdx === sortedRooms.length - 1}
+                            className="rounded p-0.5 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-30"
+                            aria-label={`เลื่อนห้อง ${room.roomNumber} ลง`}
+                          >
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => toggleSelectOne(room.id)}
+                          className="inline-flex items-center justify-center text-slate-400 hover:text-teal-600 dark:hover:text-teal-400"
+                          aria-label={`เลือกห้อง ${room.roomNumber}`}
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                          ) : (
+                            <Square className="h-4 w-4" />
+                          )}
+                        </button>
+                      )}
                     </td>
                     {showPropertyCol && (
                       <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 px-3 py-2.5 font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap border-r border-slate-200 dark:border-slate-800">

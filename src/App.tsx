@@ -455,7 +455,7 @@ export default function App() {
       pendingRoomTimersRef.current.delete(roomId);
     }
 
-    const isImmediateAction = 'paymentStatus' in patch;
+    const isImmediateAction = 'paymentStatus' in patch || 'sortOrder' in patch;
     if (isImmediateAction) {
       pendingRoomDraftsRef.current.delete(roomId);
       syncCloudWrite(cloudUpsertRoom(updated));

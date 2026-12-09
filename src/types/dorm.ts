@@ -63,6 +63,7 @@ export interface RoomBill {
   paymentMethod?: string;
   receiptNumber: string;
   dueDate?: string;
+  sortOrder?: number;
 }
 
 export interface PriorArrearItem {
