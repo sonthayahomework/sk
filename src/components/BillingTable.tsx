@@ -123,13 +123,14 @@ export const BillingTable: React.FC<BillingTableProps> = ({
     commitOrder(next);
   };
 
-  const handleDropOnRoom = (targetRoomId: string) => {
-    if (!draggedRoomId || draggedRoomId === targetRoomId) {
+  const handleDropOnRoom = (targetRoomId: string, sourceIdOverride?: string) => {
+    const sourceId = sourceIdOverride || draggedRoomId;
+    if (!sourceId || sourceId === targetRoomId) {
       setDraggedRoomId(null);
       setDragOverRoomId(null);
       return;
     }
-    const fromIdx = sortedRooms.findIndex((r) => r.id === draggedRoomId);
+    const fromIdx = sortedRooms.findIndex((r) => r.id === sourceId);
     const toIdx = sortedRooms.findIndex((r) => r.id === targetRoomId);
     if (fromIdx !== -1 && toIdx !== -1) {
       const next = [...sortedRooms];
@@ -332,16 +333,23 @@ export const BillingTable: React.FC<BillingTableProps> = ({
             <div
               key={room.id}
               draggable={isReorderMode}
-              onDragStart={() => setDraggedRoomId(room.id)}
+              onDragStart={(e) => {
+                if (!isReorderMode) return;
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', room.id);
+                setDraggedRoomId(room.id);
+              }}
               onDragOver={(e) => {
                 if (!isReorderMode) return;
                 e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
                 if (dragOverRoomId !== room.id) setDragOverRoomId(room.id);
               }}
               onDrop={(e) => {
                 if (!isReorderMode) return;
                 e.preventDefault();
-                handleDropOnRoom(room.id);
+                const sourceId = e.dataTransfer.getData('text/plain');
+                handleDropOnRoom(room.id, sourceId);
               }}
               onDragEnd={() => {
                 setDraggedRoomId(null);
@@ -850,16 +858,23 @@ export const BillingTable: React.FC<BillingTableProps> = ({
                   <tr
                     key={room.id}
                     draggable={isReorderMode}
-                    onDragStart={() => setDraggedRoomId(room.id)}
+                    onDragStart={(e) => {
+                      if (!isReorderMode) return;
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', room.id);
+                      setDraggedRoomId(room.id);
+                    }}
                     onDragOver={(e) => {
                       if (!isReorderMode) return;
                       e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
                       if (dragOverRoomId !== room.id) setDragOverRoomId(room.id);
                     }}
                     onDrop={(e) => {
                       if (!isReorderMode) return;
                       e.preventDefault();
-                      handleDropOnRoom(room.id);
+                      const sourceId = e.dataTransfer.getData('text/plain');
+                      handleDropOnRoom(room.id, sourceId);
                     }}
                     onDragEnd={() => {
                       setDraggedRoomId(null);
