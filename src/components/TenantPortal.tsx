@@ -119,16 +119,9 @@ export const TenantPortal: React.FC<TenantPortalProps> = ({
         }
         return true;
       })
-      .sort((a, b) => {
-        const floorRank = (room: string) => {
-          if (room.includes('ชั้นล่าง')) return 0;
-          if (room.includes('ชั้นบน')) return 1;
-          return 2;
-        };
-        const rankDiff = floorRank(a.roomNumber) - floorRank(b.roomNumber);
-        if (rankDiff !== 0) return rankDiff;
-        return a.roomNumber.localeCompare(b.roomNumber, 'th', { numeric: true });
-      });
+      .sort((a, b) =>
+        a.roomNumber.localeCompare(b.roomNumber, 'th', { numeric: true })
+      );
   }, [computedRooms, period, selectedPropertyId, searchQuery, propertyMap]);
 
   return (
