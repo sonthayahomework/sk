@@ -40,9 +40,20 @@
     margin: 4mm 6mm;
   }
 
+  html,
   body {
+    height: auto !important;
+    overflow: visible !important;
     background: #ffffff !important;
     color: #000000 !important;
+  }
+
+  * {
+    scrollbar-width: none !important;
+  }
+
+  *::-webkit-scrollbar {
+    display: none !important;
   }
 
   .no-print {

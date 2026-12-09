@@ -288,11 +288,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-2.5 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-2.5 sm:p-4 overflow-y-auto print:static print:block print:overflow-visible print:p-0 print:bg-transparent"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-3xl rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 shadow-2xl overflow-hidden my-auto">
+      <div className="w-full max-w-3xl rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 shadow-2xl overflow-hidden my-auto print:max-w-none print:rounded-none print:border-0 print:shadow-none print:overflow-visible print:bg-white print:my-0">
         {/* Toolbar (hidden on print) */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 sm:px-5 py-3 no-print">
           <div className="min-w-0">
@@ -371,9 +371,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
         {/* Printable Document */}
         <div className="p-3 sm:p-6 max-h-[80vh] overflow-y-auto print:max-h-none print:overflow-visible print:p-0">
-          <div ref={docRef} className="overflow-x-auto">
+          <div ref={docRef} className="overflow-x-auto print:overflow-visible">
             {compactView ? (
-              <div className="min-w-[480px] sm:min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 overflow-hidden">
+              <div className="min-w-[480px] sm:min-w-0 print:min-w-0 rounded-xl print:rounded-none border border-slate-300 dark:border-slate-700 overflow-hidden print:overflow-visible">
                 <CompactReceiptCard
                   room={room}
                   property={property}
